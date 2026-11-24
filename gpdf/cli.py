@@ -343,6 +343,10 @@ def build_parser() -> argparse.ArgumentParser:
     me.add_argument("--allow-unpinned", action="store_true",
                     help="run even when an engine version or its model files differ from "
                          "the pins (recorded in meta.json)")
+    me.add_argument("--engine-retries", type=int, default=0, metavar="N",
+                    help="start a MinerU tier again on its missing pages when it stopped after "
+                         "writing some (a transient failure such as GPU memory), up to N times "
+                         "(default 0)")
     me.add_argument("--dpi", type=int, default=300, help="page render for the engine (default 300)")
     me.add_argument("--crop-dpi", type=int, default=300, help="review crops (default 300)")
     me.add_argument("--ocr-mode", choices=("ocr", "txt"), default="ocr",
@@ -1095,7 +1099,8 @@ def _math_export_main(args, parser) -> int:
                        inline_with=args.inline_with, style_page=args.style_page_consistency,
                        keep_awake=not args.allow_sleep, ocr_mode=args.ocr_mode,
                        ddjvu=args.ddjvu, invention_check=args.invention_check,
-                       ocr_lang=args.ocr_lang, keep_banners=args.keep_banners)
+                       ocr_lang=args.ocr_lang, keep_banners=args.keep_banners,
+                       engine_retries=max(0, args.engine_retries))
     if args.identity_letters:
         from gpdf.pipeline.mathocr import identities
         try:

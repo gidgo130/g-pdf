@@ -226,9 +226,11 @@ def render_page(doc, page: int, path: Path, dpi: int) -> None:
 
 
 def run(engine: Engine, pdf, pages, cache: Cache, tiers=TIERS, progress=None,
-        log_dir=None) -> dict[str, int]:
+        log_dir=None, retries: int = 0) -> dict[str, int]:
     """Run each tier over the given 1-based pages that the cache lacks; returns the pages
     newly parsed per tier. ``progress(tier, done, total)`` is called while a tier runs.
+    A tier that stops after writing at least one page is started again on its missing
+    pages, up to ``retries`` times (a transient engine failure, e.g. GPU memory).
     Raises EngineError when a tier stops before all its pages are written."""
     import pymupdf
 
@@ -240,42 +242,55 @@ def run(engine: Engine, pdf, pages, cache: Cache, tiers=TIERS, progress=None,
                 raise EngineError(f"page {p} is beyond the last page ({doc.page_count}) of {pdf}")
         stats = {}
         for tier in tiers:
-            missing = cache.missing(tier, pages)
+            wanted = cache.missing(tier, pages)
             stats[tier] = 0
-            if not missing:
+            if not wanted:
                 continue
-            tier_dir = cache.dir(tier)
-            tier_dir.mkdir(parents=True, exist_ok=True)
-            for p in missing:                         # half-written zips of a stopped run
-                zp = cache.path(tier, p)
-                if zp.exists():
-                    zp.unlink()
-            img_dir = tier_dir / "_img"
-            shutil.rmtree(img_dir, ignore_errors=True)
-            img_dir.mkdir()
-            try:
-                for p in missing:
-                    if cache.ocr_mode == "txt":       # the page itself, text layer and all
-                        one = pymupdf.open()
-                        one.insert_pdf(doc, from_page=p - 1, to_page=p - 1)
-                        one.save(str(img_dir / f"p{p:03d}.pdf"))
-                        one.close()
-                    else:
-                        render_page(doc, p, img_dir / f"p{p:03d}.png", cache.dpi)
-                log = Path(log_dir or tier_dir) / f"mineru-{tier}.log"
-                code = _parse(engine, img_dir, tier_dir, tier, log, progress,
-                              lambda: sum(cache.has(tier, p) for p in missing), len(missing),
-                              cache.ocr_mode)
-            finally:
-                shutil.rmtree(img_dir, ignore_errors=True)
-            done = sum(cache.has(tier, p) for p in missing)
-            if code or done < len(missing):
-                raise EngineError(f"{tier} tier stopped after {done} of {len(missing)} pages "
-                                  f"(exit code {code}); see {log}")
-            stats[tier] = done
+            for attempt in range(retries + 1):
+                missing = cache.missing(tier, pages)
+                code, log = _run_tier(engine, doc, cache, tier, missing, progress, log_dir)
+                done = sum(cache.has(tier, p) for p in wanted)
+                if not code and done == len(wanted):
+                    break
+                wrote = sum(cache.has(tier, p) for p in missing)
+                if attempt == retries or not wrote:
+                    raise EngineError(f"{tier} tier stopped after {done} of {len(wanted)} pages "
+                                      f"(exit code {code}); see {log}")
+            stats[tier] = len(wanted)
     finally:
         doc.close()
     return stats
+
+
+def _run_tier(engine, doc, cache, tier, missing, progress, log_dir):
+    """One engine start over ``missing``: (exit code, log path)."""
+    import pymupdf
+
+    tier_dir = cache.dir(tier)
+    tier_dir.mkdir(parents=True, exist_ok=True)
+    for p in missing:                                 # half-written zips of a stopped run
+        zp = cache.path(tier, p)
+        if zp.exists():
+            zp.unlink()
+    img_dir = tier_dir / "_img"
+    shutil.rmtree(img_dir, ignore_errors=True)
+    img_dir.mkdir()
+    try:
+        for p in missing:
+            if cache.ocr_mode == "txt":               # the page itself, text layer and all
+                one = pymupdf.open()
+                one.insert_pdf(doc, from_page=p - 1, to_page=p - 1)
+                one.save(str(img_dir / f"p{p:03d}.pdf"))
+                one.close()
+            else:
+                render_page(doc, p, img_dir / f"p{p:03d}.png", cache.dpi)
+        log = Path(log_dir or tier_dir) / f"mineru-{tier}.log"
+        code = _parse(engine, img_dir, tier_dir, tier, log, progress,
+                      lambda: sum(cache.has(tier, p) for p in missing), len(missing),
+                      cache.ocr_mode)
+    finally:
+        shutil.rmtree(img_dir, ignore_errors=True)
+    return code, log
 
 
 def _parse(engine, img_dir, out_dir, tier, log, progress, count_done, total,
