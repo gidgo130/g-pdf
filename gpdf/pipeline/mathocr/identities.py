@@ -550,9 +550,13 @@ def _parse(s: str, defs: dict | None = None, depth: int = 0):
         m = BESSEL_NAME.fullmatch(n)
         if m:                                            # I_nu(x): the modified Bessel function of the first kind
             from sympy.parsing.sympy_parser import parse_expr
-            inner = m.group(1)
-            order = parse_expr(
-                inner, local_dict={w: sympy.Symbol(w) for w in re.findall(r"[a-z]+", inner)})
+            words = sorted(set(re.findall(r"[a-z]+", m.group(1))))
+            # placeholders, not the words: parse_expr turns the keyword "lambda" into sympy's Lambda
+            inner = re.sub(r"[a-z]+", lambda w: f"_w{words.index(w.group(0))}", m.group(1))
+            try:
+                order = parse_expr(inner, local_dict={f"_w{i}": sympy.Symbol(w) for i, w in enumerate(words)})
+            except Exception:  # noqa: BLE001  (an order sympy cannot read: the call stays unknown, skipped)
+                return a
             return sympy.besseli(order, a.args[0])
         return (1 + sympy.erf(a.args[0] / sympy.sqrt(2))) / 2
 

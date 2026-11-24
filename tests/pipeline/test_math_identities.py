@@ -596,6 +596,19 @@ def test_no_derivative_pair_for_a_pmf_on_an_integer_support():
         assert r.checks and any(c.details.get("support", "").endswith("(condition)") for c in r.checks), dots
 
 
+def test_a_bessel_order_named_lambda_parses_and_never_raises():
+    # Devroye ch. IX: I_{\lambda - 1}(x). parse_expr turns the Python keyword "lambda" into sympy's Lambda, and
+    # Lambda(-1) raised a TypeError that stopped the whole math-export run in the identity pass
+    e = I._parse(I._clean(r"e^{-x} I_{\lambda - 1}(x)"))
+    assert e is not None
+    s = {x.name: x for x in e.free_symbols}
+    v = complex(e.subs({s["x"]: 1.5, s["lambda"]: 2.5}).evalf())
+    import mpmath
+    assert abs(v.real - float(mpmath.exp(-1.5) * mpmath.besseli(1.5, 1.5))) < 1e-9
+    r = check(r"f(x) = e^{-x} I_{\lambda - 1}(x)")
+    assert r.status in ("skipped", "inconclusive", "passed", "failed", "unsure")
+
+
 def test_a_failed_check_on_a_guessed_quantity_is_unsure():
     # a pgf letter with a density-like variable, or a quantity guessed from the prose before it
     r = check(r"G(x) = x^2 + 1")
