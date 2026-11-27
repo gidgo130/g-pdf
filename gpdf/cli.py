@@ -42,6 +42,8 @@
                                                     # LaTeX read raw from a file or stdin
     gpdf-cli math-score --ref DIR_or_text.md --cand DIR_or_text.md --out DIR [--pages RANGE]
     gpdf-cli math-check-pages DIR [--out FILE.json]       # delimiters, row breaks, braces, flags
+    gpdf-cli math-text-layer FILE.pdf [--pages RANGE] [--out FILE.json]
+                                                    # per page: no text layer, garbled glyphs, or ok
     gpdf-cli math-invention-check EXPORT [--source FILE] [--ocr-lang L] [--dry-run]
                                                     # flag paragraphs the page does not hold
     gpdf-cli math-crosscheck --spec FILE --out DIR [--scipy-python PATH] [--formulas FILE]
@@ -541,6 +543,25 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the pages folder, a math-export folder with pages/, or a text.md")
     mk.add_argument("--out", metavar="FILE", type=Path,
                     help="write every problem, with its formula, to this JSON file")
+    mt = sub.add_parser("math-text-layer", help="which pages of a PDF have a readable text layer",
+                        description="Class every page of a PDF from its own text layer (no render, "
+                                    "no OCR): none (a scan without a layer, or only a footer line), "
+                                    "garbled (private-use glyphs, replacement or control characters, "
+                                    "letters of an unrelated script) or ok. ok means readable "
+                                    "glyphs only: an OCR layer that dropped the formulas still "
+                                    "counts as ok. Counts and pages on screen (exit code 2 when a "
+                                    "page is none or garbled); every page's numbers in --out.")
+    mt.add_argument("pdf", metavar="FILE.pdf", type=Path, help="the PDF")
+    mt.add_argument("--pages", metavar="RANGE",
+                    help="only these file pages (1-based), e.g. 63-81,123-139")
+    mt.add_argument("--min-chars", type=int, default=40, metavar="N",
+                    help="a page with fewer characters (white space not counted) is none "
+                         "(default 40)")
+    mt.add_argument("--share", type=float, default=0.02, metavar="X",
+                    help="a page is garbled when at least this share of its characters are "
+                         "unusable glyphs (default 0.02)")
+    mt.add_argument("--out", metavar="FILE", type=Path,
+                    help="write every page's counts and class to this JSON file")
     mi = sub.add_parser("math-invention-check", help="flag engine-invented paragraphs",
                         description="Compare every paragraph of an export's pages with the page's "
                                     "text layer (when usable) or Tesseract on a 300 dpi render, "
@@ -696,6 +717,8 @@ def main(argv: list[str] | None = None) -> int:
         return _math_score_main(args)
     if args.command == "math-check-pages":
         return _math_check_pages_main(args)
+    if args.command == "math-text-layer":
+        return _math_text_layer_main(args)
     if args.command == "math-invention-check":
         return _math_invention_check_main(args)
     if args.command == "math-watch":
@@ -1237,6 +1260,20 @@ def _math_check_pages_main(args) -> int:
         return EXIT_ERROR
     print(check.report(res))
     return EXIT_UNREVIEWED if res["problems"] else EXIT_OK
+
+
+def _math_text_layer_main(args) -> int:
+    from gpdf.pipeline.mathocr import textlayer
+
+    try:
+        res = textlayer.check_pdf(args.pdf, args.pages, args.min_chars, args.share)
+        if args.out:
+            textlayer.write(res, args.out)
+    except (textlayer.TextLayerError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(textlayer.report(res))
+    return EXIT_OK if res["counts"]["ok"] == res["pages"] else EXIT_UNREVIEWED
 
 
 def _math_invention_check_main(args) -> int:
