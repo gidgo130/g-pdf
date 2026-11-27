@@ -614,6 +614,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="seconds between ETA lines (default 600)")
     mw.add_argument("--stop-file", type=Path, metavar="FILE",
                     help="when this file exists the ETA lines stop (the step goes on)")
+    mw.add_argument("--min-free-gb", type=float, metavar="GB",
+                    help="start the step only when this much physical memory is free (shared "
+                         "machines); otherwise exit code 4 and nothing is started")
+    mw.add_argument("--wait-free", type=float, default=0.0, metavar="MINUTES",
+                    help="with --min-free-gb: wait up to this long for the memory (default 0)")
     mw.add_argument("cmd", nargs=argparse.REMAINDER, metavar="-- CMD ...")
     return p
 
@@ -643,11 +648,24 @@ def _math_watch_main(args, parser) -> int:
     cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
     if not cmd:
         parser.error("math-watch needs the command after --")
+    low = None
+    if args.min_free_gb is not None:
+        from gpdf.pipeline.mathocr import memguard
+
+        guard = memguard.wait_for_free(args.min_free_gb, args.wait_free * 60)
+        if not guard.ok:
+            print(f"{args.step or 'step'}: not started, {guard.reason} "
+                  f"(needs {args.min_free_gb:g} GB)")
+            return memguard.EXIT_NO_MEMORY
+        low = memguard.LowWater()
+        low.sample()
     r = watch.run_watched(cmd, args.watch, args.log, args.heartbeat, stall=args.stall,
                           poll=args.poll, step=args.step, eta_log=args.eta_log,
-                          eta_every=args.every, stop_file=args.stop_file)
+                          eta_every=args.every, stop_file=args.stop_file,
+                          on_poll=low.sample if low else None)
     print(f"{args.step or 'step'}: {r.status} after {r.seconds:.0f} s"
-          + (f" ({r.reason})" if r.reason else ""))
+          + (f" ({r.reason})" if r.reason else "")
+          + (f"; lowest free memory {low.lowest:.1f} GB" if low and low.lowest is not None else ""))
     if r.status == "stalled":
         return watch.EXIT_STALLED
     return r.returncode or 0
