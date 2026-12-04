@@ -73,3 +73,22 @@ def test_real_absolute_values_are_never_touched():
     basic = ["x = y", "y = z", "a + b"]
     assert second.strip_bars(pg, second.pair_displays(pg.displays, basic)) == 0
     assert pg.displays[0].latex == r"x = \left| y \right|"
+
+
+def test_a_one_sided_bar_closed_by_right_dot_is_stripped_without_a_second_opinion():
+    # A \left| that only \right. closes is never mathematics (shaded displays in a book).
+    pg = page(r"\left| \frac {p}{q _ {k}} = 3 w _ {k} \right..",
+              r"\left| a = b \right.\tag{4.12}")
+    assert second.strip_bars(pg, second.pair_displays(pg.displays, [])) == 2
+    assert [d.latex for d in pg.displays] == [r"\frac {p}{q _ {k}} = 3 w _ {k}.",
+                                              "a = b"]
+    assert pg.displays[1].tag == "4.12"
+    assert [f["eq"] for f in pg.flags if f["type"] == "auto_fix"] == ["display 1",
+                                                                     "display 2 (4.12)"]
+
+
+def test_punctuation_after_the_closing_bar_is_kept_and_does_not_block_the_strip():
+    pg = page(r"\left| Y = 1 \right|.", r"\left| Z = 2 \right|,")
+    basic = [r"Y = 1.", r"\left| Z = 2 \right|,"]
+    assert second.strip_bars(pg, second.pair_displays(pg.displays, basic)) == 1
+    assert [d.latex for d in pg.displays] == ["Y = 1.", r"\left| Z = 2 \right|,"]
