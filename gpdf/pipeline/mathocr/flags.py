@@ -16,7 +16,8 @@ Rules, each on its own (kinds in order of precedence):
    whitelist (standard LaTeX math plus the trial's outputs).
 5. tag: within a contiguous page run a tag repeats, goes backwards or skips a number;
    or an equation number such as "(6.51)" came out as a text line beside an untagged
-   display on its row (the item names that display; the page text is left as it is).
+   display on its row (math-export attaches it as that display's tag first: assemble.
+   attach_orphan_tags; the item names the display where that step did not run).
 6. missing_display: another engine (Marker, or the basic tier) has a display that none
    of the standard tier's aligns with, or the layout has an equation block that gave no
    display, or an equation-number text line has no display on its row (the crop is the
@@ -35,7 +36,7 @@ from pathlib import Path
 
 from gpdf.pipeline.mathocr import align, second
 from gpdf.pipeline.mathocr import latex as L
-from gpdf.pipeline.mathocr.assemble import Page, Paragraph, _paragraph
+from gpdf.pipeline.mathocr.assemble import ORPHAN_TAG_RE, Page, Paragraph, _paragraph, row_display
 
 KINDS = ("disagree", "marker", "style", "stack", "syntax", "tag", "missing_display", "inline",
          "inline_missing", "identity", "prose")
@@ -574,7 +575,6 @@ def _missing(page: Page, pid: str, sources, std_blocks) -> list[Item]:
     return items
 
 
-ORPHAN_TAG_RE = re.compile(r"^\(\s*((?:[A-Z]|\d+)(?:\.\d+)+[a-z]?)\s*\)$")
 ROW_PAD = 0.03                # page fraction above and below a lone number's line
 
 
@@ -583,7 +583,6 @@ def orphan_tags(page: Page, pid: str) -> list[Item]:
     a tag item naming the untagged display on the line's row (to its left), else a
     missing_display item whose box is the row across the text column."""
     tagged = {d.tag for d in page.displays if d.tag}
-    numbered = list(enumerate(page.displays, 1))
     boxes = [b for b in [p.bbox for p in page.paragraphs] + [d.bbox for d in page.displays] if b]
     items = []
     for p in page.paragraphs:
@@ -591,12 +590,10 @@ def orphan_tags(page: Page, pid: str) -> list[Item]:
         if not m or m.group(1) in tagged or not p.bbox:
             continue
         tag, (x0, y0, x1, y1) = m.group(1), p.bbox
-        mid = (y0 + y1) / 2
-        row = [(n, d) for n, d in numbered if d.tag is None and d.bbox
-               and d.bbox[1] <= mid <= d.bbox[3] and d.bbox[2] <= x0 + 0.02]
+        hit = row_display(page, p.bbox)
         iid = f"{pid}-o{len(items) + 1:02d}"
-        if row:
-            n, d = max(row, key=lambda nd: nd[1].bbox[2])
+        if hit:
+            n, d = hit
             box = [min(d.bbox[0], x0), min(d.bbox[1], y0), max(d.bbox[2], x1), max(d.bbox[3], y1)]
             items.append(Item(iid, page.file, page.label.marker, "tag",
                               [f"equation number ({tag}) read as a text line beside untagged "

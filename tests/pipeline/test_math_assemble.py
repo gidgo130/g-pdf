@@ -257,3 +257,26 @@ def test_label_flags_and_the_marker():
     pg = page([T("Body.", 0.3)], file=64, label=Label(None, None))
     assert {"type": "label_missing"} in pg.flags
     assert json.loads(pg.flags_json())[0] == {"type": "label_missing"}
+
+
+def test_an_equation_number_beside_an_untagged_display_becomes_its_tag():
+    def num(text, x0, y0):
+        return {"type": "text", "bbox": [x0, y0, x0 + 0.05, y0 + 0.02],
+                "content": [{"type": "text", "content": text}]}
+
+    pg = page([
+        num("(2.8)", 0.85, 0.12),                     # read before its display, on its row
+        T("Some prose.", 0.02),
+        {"type": "equation", "bbox": [0.3, 0.1, 0.5, 0.16], "content": r"p = q r"},
+        num("(2.9)", 0.85, 0.5),                      # nothing on its row: kept
+        {"type": "equation", "bbox": [0.3, 0.7, 0.5, 0.76], "content": r"s = t \tag{2.10}"},
+        num("(2.10)", 0.85, 0.72),                    # already carried: kept
+    ])
+    assert assemble.attach_orphan_tags(pg) == 1
+    assert [d.tag for d in pg.displays] == ["2.8", "2.10"]
+    assert body(pg) == ("Some prose.\n\n$$\np = q r\n\\tag{2.8}\n$$\n\n(2.9)\n\n"
+                        "$$\ns = t\n\\tag{2.10}\n$$\n\n(2.10)\n")
+    fix = [f for f in pg.flags if f["type"] == "auto_fix"]
+    assert fix == [{"type": "auto_fix", "what": "orphan_tag", "eq": "display 1 (2.8)",
+                    "note": "equation number read as a text line beside the display: "
+                            "attached as its tag, the line dropped"}]

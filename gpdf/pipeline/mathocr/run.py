@@ -252,6 +252,8 @@ def _run(opts: Options, progress=None) -> Summary:
 
         # pages
         assembled = [assemble.assemble(std[p].blocks, p, fit.labels[p]) for p in pages]
+        for pg in assembled:
+            assemble.attach_orphan_tags(pg)
         assemble.link_split_displays(assembled)
         openers = {a for a, _ in _ranges(pages)} | {s["at"] for s in fit.steps} | {
             pg.file for pg in assembled if any(it.kind == "heading" and it.md.startswith("# ")
