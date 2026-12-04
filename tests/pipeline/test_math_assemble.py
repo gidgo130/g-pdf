@@ -163,6 +163,20 @@ def test_figures_and_footnotes():
                         "[^1]: The note text.\n\n[^†]: A second note.\n")
 
 
+def test_charts_are_figures_too():
+    # The engine labels plots "chart" (chart_body + chart_caption); they are figures.
+    chart = {"type": "chart", "bbox": [0.1, 0.6, 0.4, 0.76], "content": [
+        {"type": "chart_body", "bbox": [0.1, 0.6, 0.4, 0.76], "image_path": "images/c.jpg",
+         "content": ""},
+        T("Fig. 2.7 A made-up plot of a test function.", 0.72, "chart_caption")]}
+    bare = {"type": "chart", "bbox": [0.1, 0.8, 0.4, 0.9], "content": [
+        {"type": "chart_body", "bbox": [0.1, 0.8, 0.4, 0.9], "image_path": "images/d.jpg",
+         "content": ""}]}
+    pg = page([T("Text.", 0.2), chart, bare])
+    assert body(pg) == ("Text.\n\n[Figure 2.7: A made-up plot of a test function.]\n\n"
+                        "[Figure: no caption]\n")
+
+
 def test_lists_and_unknown_blocks_are_text():
     pg = page([{"type": "list", "bbox": [0.1, 0.2, 0.9, 0.3], "content": [
         T("first item", 0.2), T("second item", 0.25)]},

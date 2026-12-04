@@ -12,7 +12,7 @@ r"""One page of engine blocks (the standard tier's layout) into the atlas page f
 Headings take their level from the printed numbering (a chapter opener or a doc_title
 -> #, "1" -> ##, "2.4" -> ###), else the engine's level. Simple HTML tables become
 Markdown; tables with rowspan/colspan stay HTML with a table_unstructured flag. Figures
-are "[Figure n: caption]", footnotes "[^n]: text" at the page end. Running heads and feet
+(the engine's image and chart blocks) are "[Figure n: caption]", footnotes "[^n]: text" at the page end. Running heads and feet
 are dropped and recorded as ``dropped`` flags; page numbers are the label. Every page
 has balanced $$ and \( \): prose parts cannot open math.
 
@@ -265,7 +265,8 @@ def _table(block: dict, page: Page) -> str:
 
 def _figure(block: dict) -> str:
     caption = " ".join(plain_text(p) for p in _parts(block)
-                       if isinstance(p, dict) and p.get("type") == "image_caption").strip()
+                       if isinstance(p, dict)
+                       and p.get("type") in ("image_caption", "chart_caption")).strip()
     if not caption:
         return "[Figure: no caption]"
     m = FIGURE_RE.match(caption)
@@ -325,7 +326,7 @@ def assemble(blocks: list[dict], file: int, label: Label) -> Page:
             md = _table(b, page)
             if md:
                 page.items.append(Item("table", md))
-        elif kind == "image":
+        elif kind in ("image", "chart"):
             page.items.append(Item("figure", _figure(b)))
         elif kind == "footnote":
             page.footnotes.append(_footnote(b, len(page.footnotes) + 1))
