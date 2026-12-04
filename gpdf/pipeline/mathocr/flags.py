@@ -14,10 +14,13 @@ Rules, each on its own (kinds in order of precedence):
    indices: a printed multiple sum collapsed into one.
 4. syntax: unbalanced braces / \left \right / \begin \end, or a command outside the
    whitelist (standard LaTeX math plus the trial's outputs).
-5. tag: within a contiguous page run a tag repeats, goes backwards or skips a number.
+5. tag: within a contiguous page run a tag repeats, goes backwards or skips a number;
+   or an equation number such as "(6.51)" came out as a text line beside an untagged
+   display on its row (the item names that display; the page text is left as it is).
 6. missing_display: another engine (Marker, or the basic tier) has a display that none
    of the standard tier's aligns with, or the layout has an equation block that gave no
-   display; the item carries the other reading and its crop.
+   display, or an equation-number text line has no display on its row (the crop is the
+   row); the item carries the other reading and its crop.
 7. inline: an inline span of the standard tier differs from the other engines', aligned
    paragraph by paragraph (against the basic tier, Marker, either or both).
 
@@ -571,6 +574,43 @@ def _missing(page: Page, pid: str, sources, std_blocks) -> list[Item]:
     return items
 
 
+ORPHAN_TAG_RE = re.compile(r"^\(\s*((?:[A-Z]|\d+)(?:\.\d+)+[a-z]?)\s*\)$")
+ROW_PAD = 0.03                # page fraction above and below a lone number's line
+
+
+def orphan_tags(page: Page, pid: str) -> list[Item]:
+    """Text lines that are only a dotted equation number no display of the page carries:
+    a tag item naming the untagged display on the line's row (to its left), else a
+    missing_display item whose box is the row across the text column."""
+    tagged = {d.tag for d in page.displays if d.tag}
+    numbered = list(enumerate(page.displays, 1))
+    boxes = [b for b in [p.bbox for p in page.paragraphs] + [d.bbox for d in page.displays] if b]
+    items = []
+    for p in page.paragraphs:
+        m = ORPHAN_TAG_RE.match(p.text.strip())
+        if not m or m.group(1) in tagged or not p.bbox:
+            continue
+        tag, (x0, y0, x1, y1) = m.group(1), p.bbox
+        mid = (y0 + y1) / 2
+        row = [(n, d) for n, d in numbered if d.tag is None and d.bbox
+               and d.bbox[1] <= mid <= d.bbox[3] and d.bbox[2] <= x0 + 0.02]
+        iid = f"{pid}-o{len(items) + 1:02d}"
+        if row:
+            n, d = max(row, key=lambda nd: nd[1].bbox[2])
+            box = [min(d.bbox[0], x0), min(d.bbox[1], y0), max(d.bbox[2], x1), max(d.bbox[3], y1)]
+            items.append(Item(iid, page.file, page.label.marker, "tag",
+                              [f"equation number ({tag}) read as a text line beside untagged "
+                               f"display {n}"], tag, d.latex, None, bbox=box))
+        else:
+            cx = (x0 + x1) / 2
+            left = min([b[0] for b in boxes if b[0] <= cx <= b[2] and b is not p.bbox] or [x0])
+            box = [left, max(0.0, y0 - ROW_PAD), x1, min(1.0, y1 + ROW_PAD)]
+            items.append(Item(iid, page.file, page.label.marker, "missing_display",
+                              [f"equation number ({tag}) read as a text line; no display on "
+                               "its row"], tag, None, None, bbox=box))
+    return items
+
+
 def review_items(page: Page, other: dict, runs_tags: dict | None = None,
                  group_inline: bool = False, third: dict | None = None, *,
                  marker_rule: str = "value", inline_with: str = "either",
@@ -629,6 +669,7 @@ def review_items(page: Page, other: dict, runs_tags: dict | None = None,
                           extra={"latex_marker": L.split_tag(mk)[0].strip()} if mk else {}))
     sources = ([("Marker", third)] if third is not None else []) + [("the basic tier", other)]
     items += _missing(page, pid, sources, std_blocks)
+    items += orphan_tags(page, pid)
     bad = inline_flagged(page, other.get("paragraphs", []),
                          third.get("paragraphs") if third is not None else None, inline_with)
     if stats is not None:
