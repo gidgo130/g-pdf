@@ -116,6 +116,16 @@ def test_tag_sequence_within_a_run():
     assert flags.tag_problems([("p1", 0, "47.19"), ("p2", 0, "48.1")]) == {}
 
 
+def test_tag_sequence_with_three_part_and_roman_numbers():
+    # numbered per section, (2.3.5), and in chapter appendices, (2.II.4): the key is all
+    # but the last part, so a new section starts a new run
+    seq = [("p1", 0, "2.3.4"), ("p1", 1, "2.3.5"), ("p1", 2, "2.3.5"), ("p2", 0, "2.3.7"),
+           ("p2", 1, "2.4.1"), ("p3", 0, "2.II.3"), ("p3", 1, "2.II.2"), ("p3", 2, "12")]
+    assert flags.tag_problems(seq) == {
+        ("p1", 2): "tag 2.3.5 repeats", ("p2", 0): "tag 2.3.7 skips 2.3.6",
+        ("p3", 1): "tag 2.II.2 goes backwards after 2.II.3"}
+
+
 # ---------------------------------------------------------------- 6. inline math
 
 def test_inline_spans_are_aligned_paragraph_by_paragraph():

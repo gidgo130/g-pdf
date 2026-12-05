@@ -313,7 +313,8 @@ def syntax(tex: str) -> list[str]:
 
 # ---------------------------------------------------------------- 5: tags
 
-TAG_PARSE = re.compile(r"^(?:([A-Za-z0-9]+)\.)?(\d+)([a-z]?)$")
+# the key is everything before the last number: "47" for 47.12, "3.1" for 3.1.6, "3.I" for 3.I.1
+TAG_PARSE = re.compile(r"^(?:([A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)\.)?(\d+)([a-z]?)$")
 
 
 def tag_problems(seq: list[tuple]) -> dict[tuple, str]:
