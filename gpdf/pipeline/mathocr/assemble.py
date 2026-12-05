@@ -175,7 +175,7 @@ def _display(block: dict, index: int) -> Display:
     body, tag = L.split_tag(raw)
     body = _math(TRAILING_SPACE_RE.sub("", body.strip()).strip())
     if tag:
-        m = TAG_NUMBER_RE.search(tag)
+        m = TAG_NUMBER_RE.search(tag.replace(",", "."))   # (3,9,8): commas read for dots
         tag = m.group(0) if m else None
     return Display(index, body, tag, block.get("bbox"), raw)
 
