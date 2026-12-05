@@ -103,6 +103,13 @@ def test_engine_math_cannot_unbalance_the_delimiters_either():
     assert pg.displays[0].tag is None and "junk" not in pg.render()
 
 
+def test_a_tag_with_a_roman_appendix_number_is_kept_whole():
+    # chapter appendices numbered 2.I, 2.II, ...: the tag is (2.I.1), not (2)
+    pg = page([EQ(r"u(x) = 3 x\tag{2.I.1}", 0.3), EQ(r"v(x) = x^2\tag{2.IV.12a}", 0.5),
+               EQ(r"w = 0\tag{2.1.6}", 0.7)])
+    assert [d.tag for d in pg.displays] == ["2.I.1", "2.IV.12a", "2.1.6"]
+
+
 def test_prose_cannot_unbalance_the_math_delimiters():
     pg = page([P("Costs $5 and \\(not math\\) here", ("eq", "x"), "end.")])
     md = pg.render()

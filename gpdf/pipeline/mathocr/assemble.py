@@ -161,7 +161,8 @@ def _paragraph(block: dict, index: int) -> Paragraph:
     return Paragraph(index, s, inlines, block.get("bbox"))
 
 
-TAG_NUMBER_RE = re.compile(r"[A-Za-z0-9]+(?:\.[0-9]+)+[a-z]?|[0-9]+[a-z]?")
+# a dotted part may be a Roman numeral: chapter appendices numbered 3.I, 3.II give (3.I.1)
+TAG_NUMBER_RE = re.compile(r"[A-Za-z0-9]+(?:\.(?:[0-9]+|[IVX]+))+[a-z]?|[0-9]+[a-z]?")
 
 
 def _math(tex: str) -> str:
