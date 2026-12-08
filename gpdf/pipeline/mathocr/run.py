@@ -68,6 +68,7 @@ class Options:
     invention_check: bool = True             # flag paragraphs the page does not hold
     ocr_lang: str = "eng"                    # Tesseract language(s) for the invention check
     keep_banners: bool = False               # a compilation of similar documents: no banner pass
+    engine_retries: int = 0                  # restarts of a MinerU tier that stopped after progress
 
 
 @dataclass
@@ -206,7 +207,7 @@ def _run(opts: Options, progress=None) -> Summary:
         te, ae = time.time(), awake.awake_clock()
         parsed = engine.run(eng, render_pdf, pages, cache, tiers=opts.tiers,
                             progress=lambda tier, d, n: say(f"  {tier}: {d}/{n} pages"),
-                            log_dir=root / "logs")
+                            log_dir=root / "logs", retries=opts.engine_retries)
         engine_seconds["total"] = round(time.time() - te, 1)
         engine_seconds["total_awake"] = round(awake.awake_clock() - ae, 1)
         engine_seconds["parsed"] = parsed

@@ -168,6 +168,30 @@ def test_a_stopped_run_resumes_where_it_left_off(fake, pdf, tmp_path, monkeypatc
         assert "middle_json.json" in z.namelist()
 
 
+def test_retries_finish_a_tier_that_stops_after_progress(fake, pdf, tmp_path, monkeypatch):
+    # a transient stop (llama.cpp "bad allocation" with two engines on one GPU) wrote some
+    # pages: with retries the tier goes on with the missing pages in the same run
+    exe, home, pins, log = fake
+    e = engine.prepare(exe, home, pins=pins)
+    cache = engine.Cache(tmp_path / "cache", engine.sha256_of(pdf), e.version, 300)
+    monkeypatch.setenv("FAKE_MINERU_STOP_AFTER", "2")
+    assert engine.run(e, pdf, [1, 2, 3, 4, 5], cache, tiers=("standard",), retries=2) == {"standard": 5}
+    parses = [c["inputs"] for c in calls(log) if c["argv"][0] == "parse"]
+    assert parses == [["p001.png", "p002.png", "p003.png", "p004.png", "p005.png"],
+                      ["p003.png", "p004.png", "p005.png"], ["p005.png"]]
+    # retries run out: the error still names the tier and the pages written
+    cache2 = engine.Cache(tmp_path / "cache2", engine.sha256_of(pdf), e.version, 300)
+    with pytest.raises(EngineError, match="standard tier stopped after 4 of 6 pages"):
+        engine.run(e, pdf, [1, 2, 3, 4, 5, 6], cache2, tiers=("standard",), retries=1)
+    # a stop that writes nothing is not retried
+    monkeypatch.setenv("FAKE_MINERU_STOP_AFTER", "-1")
+    n = len(calls(log))
+    cache3 = engine.Cache(tmp_path / "cache3", engine.sha256_of(pdf), e.version, 300)
+    with pytest.raises(EngineError, match="stopped after 0 of 2 pages"):
+        engine.run(e, pdf, [1, 2], cache3, tiers=("standard",), retries=3)
+    assert len(calls(log)) == n + 1
+
+
 def test_engine_failure_reports_the_log_tail(fake, pdf, tmp_path):
     exe, home, pins, _ = fake
     e = engine.prepare(exe, home, pins=pins)
