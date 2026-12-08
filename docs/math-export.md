@@ -109,7 +109,9 @@ the engine reads), `--crop-dpi 300` (review crops), `--check-identities` /
 `--llama-server PATH`, `--marker-gguf DIR`, `--no-marker`, `--marker-rule
 any|value|small`, `--inline-with basic|marker|either|both`; and
 `--style-page-consistency`; `--identity-letters L=KIND,...`; `--allow-sleep`;
-`--no-invention-check`, `--ocr-lang L` (see "Engine inventions" below).
+`--no-invention-check`, `--ocr-lang L` (see "Engine inventions" below);
+`--engine-retries N` (default 0): a MinerU tier that stopped after writing some pages (a
+transient failure such as GPU memory) is started again on its missing pages, up to N times.
 
 `--ocr-mode ocr|txt` chooses what MinerU reads: `ocr` (default) a grayscale render of
 each page at `--dpi`; `txt` the PDF's own text layer (each page goes to the engine as a
@@ -159,6 +161,12 @@ interval by more than 2 minutes is a sleep or pause: the line says `sleep/pause 
 excess is left out of the awake time. The lines hold timing and counts only, no page text.
 When `--stop-file` exists the lines stop (the step and its stall watch go on).
 
+**Memory guard.** `math-watch --min-free-gb GB [--wait-free MINUTES]` starts the step only when
+that much physical memory is free (GlobalMemoryStatusEx on Windows, MemAvailable on Linux; where
+neither is there the step starts). It waits up to `--wait-free` minutes (default 0); if the
+memory does not come back, nothing is started and the exit code is 4. While the step runs, the
+lowest free memory seen is sampled and printed with the result line.
+
 Time on the trial machine (RTX 4060 laptop, 8 GB): about 7 s per page for the
 standard tier and 6 s for the basic one, plus about a minute of model loading
 per tier. Raw engine output is cached per page under `OUT/<stem>/cache/`, keyed
@@ -166,6 +174,24 @@ by the source file's SHA-256, the page, the tier, the engine version and the
 dpi: a stopped run resumes where it left off, and a re-run over the same pages
 never starts the engine. Half-written cache files from a stopped run are
 discarded. Delete the cache folder to force a fresh parse.
+
+## PDF checks before an export
+
+```powershell
+gpdf-cli math-page-map book.pdf --printed 218,223,226-227 [--edge-lines 4] [--out FILE.json]
+gpdf-cli math-text-layer book.pdf [--pages 63-81] [--min-chars 40] [--share 0.02] [--out FILE.json]
+```
+
+`math-page-map` finds, for each printed page number, the file page whose running head or foot
+carries it (text layer, the first and last `--edge-lines` lines of each page), settled by the
+neighbouring pages; a page without its own number (a chapter opener) is placed between its
+neighbours. Exit code 2 when a page was not placed (not found, or several places fit).
+
+`math-text-layer` classes every page from its own text layer (no render, no OCR): `none` (no
+layer, or fewer than `--min-chars` characters), `garbled` (at least `--share` of the characters
+are private-use glyphs, replacement or control characters, or letters of an unrelated script) or
+`ok`. `ok` means readable glyphs only: an OCR layer that dropped the formulas still counts as ok.
+Exit code 2 when a page is none or garbled.
 
 ## Engine inventions
 

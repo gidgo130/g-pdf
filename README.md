@@ -520,6 +520,8 @@ gpdf-cli math-export book.pdf --out out --pages 63-81 --mineru C:\path\venv-mine
 gpdf-cli math-apply-review --export out\book --decisions review_decisions.jsonl
 gpdf-cli math-invention-check out\book [--source book.pdf] [--ocr-lang eng+spa] [--dry-run]
 gpdf-cli math-score --ref ref_pages --cand out\book --out scores
+gpdf-cli math-text-layer book.pdf [--pages 63-81]          # none / garbled / ok per page
+gpdf-cli math-page-map book.pdf --printed 218,226-227      # file page of a printed page
 ```
 
 math-export also checks the assembled pages for engine inventions (text the page
