@@ -226,10 +226,12 @@ def _beat(path: Path | None, data: dict) -> None:
 def run_watched(cmd: list[str], watch: list[Path], log: Path, heartbeat: Path | None = None,
                 stall: float = STALL_STEP, poll: float = 15.0, step: str = "",
                 env: dict | None = None, eta_log: Path | None = None,
-                eta_every: float = ETA_EVERY, stop_file: Path | None = None) -> WatchResult:
+                eta_every: float = ETA_EVERY, stop_file: Path | None = None,
+                on_poll=None) -> WatchResult:
     """Run ``cmd`` (stdout and stderr to ``log``) until it ends or stalls. With ``eta_log``,
     an ETA line every ``eta_every`` seconds (and one when the step ends), until ``stop_file``
-    exists: then the lines stop (the step and its stall watch go on)."""
+    exists: then the lines stop (the step and its stall watch go on). ``on_poll`` is called at
+    every poll while the step runs (the memory guard samples free memory there)."""
     log = Path(log)
     log.parent.mkdir(parents=True, exist_ok=True)
     paths = [log] + [Path(p) for p in watch]
@@ -256,6 +258,8 @@ def run_watched(cmd: list[str], watch: list[Path], log: Path, heartbeat: Path | 
                 break
             except subprocess.TimeoutExpired:
                 pass
+            if on_poll is not None:
+                on_poll()
             now = time.monotonic()
             s = _signature(paths)
             if s != sig:
