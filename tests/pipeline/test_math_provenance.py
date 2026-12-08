@@ -5,6 +5,7 @@ flagged, identity_checked, unreviewed), the reviewer, the flags and notes; a met
 in meta.json with the engines, OCR mode, input, reviewer and coverage."""
 
 import json
+from pathlib import PurePosixPath
 
 import pytest
 
@@ -100,6 +101,16 @@ def test_one_line_per_formula_with_its_status(export, tmp_path):
     assert (c["inline"], c["inline_reviewed"], c["inline_reviewed_pct"]) == (4, 2, 50.0)
     assert c["numeric_checks"] == 2
     assert res["by_status"]["replaced"] == 2
+
+
+@pytest.mark.parametrize("path, name", [
+    ("C:\\books\\book.pdf", "book.pdf"), ("/home/me/books/book.pdf", "book.pdf"),
+    ("C:/books/book.pdf", "book.pdf"), ("\\\\server\\share\\book.pdf", "book.pdf"),
+    ("book.pdf", "book.pdf"), ("", None), (None, None)])
+def test_input_name_is_the_base_name_on_any_system(path, name, monkeypatch):
+    # Path as on Linux, where a backslash is not a separator (the CI job that caught this)
+    monkeypatch.setattr(provenance, "Path", PurePosixPath)
+    assert provenance.input_name(path) == name
 
 
 def test_cli_and_numbers_only_on_screen(export, tmp_path, capsys):
