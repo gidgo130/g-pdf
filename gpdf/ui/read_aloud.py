@@ -8,7 +8,7 @@ installed voice (e.g. Spanish) can't be read until you add that voice pack.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QLocale, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QPushButton, QSlider, QWidget,
 )
@@ -27,6 +27,61 @@ NO_VOICES_HINT = (
 )
 
 
+class _MockVoice:
+    def name(self) -> str:
+        return "Mock"
+
+    def locale(self) -> QLocale:
+        return QLocale("en_US")
+
+
+class _MockSpeech(QObject):
+    """Silent stand-in for Qt's "mock" engine where that plugin can't be loaded (Linux
+    without a speech backend, or no QtTextToSpeech module). Each say() is Ready a moment later."""
+
+    Ready, Speaking, Paused, Error = "ready", "speaking", "paused", "error"
+    stateChanged = Signal(object)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._state = self.Ready
+        self._done = QTimer(self, singleShot=True, interval=1)
+        self._done.timeout.connect(lambda: self._set(self.Ready))
+
+    def _set(self, state: str) -> None:
+        if state != self._state:
+            self._state = state
+            self.stateChanged.emit(state)
+
+    def availableVoices(self) -> list:
+        return [_MockVoice()]
+
+    def setVoice(self, voice) -> None: ...
+    def setRate(self, rate: float) -> None: ...
+
+    def say(self, text: str) -> None:
+        self._set(self.Speaking)
+        self._done.start()
+
+    def pause(self) -> None:
+        if self._state == self.Speaking:
+            self._done.stop()
+            self._set(self.Paused)
+
+    def resume(self) -> None:
+        if self._state == self.Paused:
+            self._set(self.Speaking)
+            self._done.start()
+
+    def stop(self) -> None:
+        self._done.stop()
+        self._set(self.Ready)
+
+
+def _qt_engines() -> list[str]:
+    return list(QTextToSpeech.availableEngines()) if QTextToSpeech is not None else []
+
+
 class ReadAloudController(QObject):
     """Reads a document sentence by sentence, page after page."""
 
@@ -36,8 +91,15 @@ class ReadAloudController(QObject):
     def __init__(self, engine: str | None = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._tts = None
-        if QTextToSpeech is not None and QTextToSpeech.availableEngines():
+        self._ready = self._error = None
+        engines = _qt_engines()
+        if engine == "mock" and "mock" not in engines:
+            self._tts = _MockSpeech(self)
+            self._ready, self._error = _MockSpeech.Ready, _MockSpeech.Error
+        elif engines:
             self._tts = QTextToSpeech(engine) if engine else QTextToSpeech()
+            self._ready, self._error = QTextToSpeech.State.Ready, QTextToSpeech.State.Error
+        if self._tts is not None:
             self._tts.stateChanged.connect(self._on_tts_state)
         self._doc: PdfDocument | None = None
         self._page = 0
@@ -142,9 +204,9 @@ class ReadAloudController(QObject):
     def _on_tts_state(self, state) -> None:
         if self._advancing or self._state != "playing":
             return
-        if QTextToSpeech is not None and state == QTextToSpeech.State.Ready:
+        if state == self._ready:
             self._speak_next()
-        elif QTextToSpeech is not None and state == QTextToSpeech.State.Error:
+        elif state == self._error:
             self.stop()
 
 

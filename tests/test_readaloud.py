@@ -13,7 +13,19 @@ def doc(make_pdf, qapp):
     d.close()
 
 
-def test_reads_all_pages_then_stops(doc, qapp):
+@pytest.fixture(params=["installed", "no-plugins", "no-module"])
+def speech(request, monkeypatch):
+    """The mock engine must work as Qt is installed here and, like on GitHub's Linux job,
+    with no loadable text-to-speech plugin or no QtTextToSpeech module at all."""
+    import gpdf.ui.read_aloud as ra
+    if request.param == "no-plugins":
+        monkeypatch.setattr(ra, "_qt_engines", lambda: [])
+    elif request.param == "no-module":
+        monkeypatch.setattr(ra, "QTextToSpeech", None)
+    return request.param
+
+
+def test_reads_all_pages_then_stops(doc, qapp, speech):
     c = ReadAloudController(engine="mock")
     assert c.available
     c.set_document(doc)
@@ -31,7 +43,7 @@ def test_reads_all_pages_then_stops(doc, qapp):
     assert pages[:3] == [0, 1, 2] and states[0] == "playing" and states[-1] == "stopped"
 
 
-def test_pause_resume_stop(doc, qapp):
+def test_pause_resume_stop(doc, qapp, speech):
     c = ReadAloudController(engine="mock")
     c.set_document(doc)
     c.play(1)
