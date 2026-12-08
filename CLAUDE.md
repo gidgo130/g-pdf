@@ -28,6 +28,8 @@ g-pdf is a local PDF workstation: PySide6 (Qt) + PyMuPDF, AGPL-3.0-or-later.
   anything else instead of doing it. For changes over ~30 lines, state a 2–3 line plan
   and wait for approval.
 - Keep `REVIEW_REPORT.md` tables up to date when a finding is fixed or a manual test runs.
+- Read `ATLAS_LESSONS.md` (local, uncommitted) before working on book-processing, OCR or
+  batch-output code; treat it as guidance, not rules.
 
 ## Things that bite
 - `PdfDocument` is a QObject and not thread-safe: use it only from the GUI thread.
