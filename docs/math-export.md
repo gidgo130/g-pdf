@@ -167,6 +167,10 @@ neither is there the step starts). It waits up to `--wait-free` minutes (default
 memory does not come back, nothing is started and the exit code is 4. While the step runs, the
 lowest free memory seen is sampled and printed with the result line.
 
+**One engine at a time.** `math-watch --wait-engines MINUTES` first waits up to that long while
+another OCR engine (math-export, MinerU, Marker/Surya) runs on the machine; if one still runs,
+nothing is started and the exit code is 3. This wait comes before the memory guard.
+
 Time on the trial machine (RTX 4060 laptop, 8 GB): about 7 s per page for the
 standard tier and 6 s for the basic one, plus about a minute of model loading
 per tier. Raw engine output is cached per page under `OUT/<stem>/cache/`, keyed
