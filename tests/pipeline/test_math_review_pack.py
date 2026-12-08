@@ -258,7 +258,7 @@ def test_followup_counts_value_errors_per_chapter_from_the_decisions(export, tmp
         {"id": "p001-inline", "action": "replace",
          "spans": [{"latex_primary": "a_1", "latex": "a_2", "occurrence": 1}]},
         {"id": "p002-inline", "action": "replace",
-         "spans": [{"latex_primary": "c", "latex": "\mathbf{c}", "occurrence": 1}]},
+         "spans": [{"latex_primary": "c", "latex": "\\mathbf{c}", "occurrence": 1}]},
         {"id": "p003-inline", "action": "flag", "flag_type": "formula_uncertain", "note": "?"},
     ]), "utf-8")
     res = pack.followup(rev)
