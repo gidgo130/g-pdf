@@ -42,6 +42,8 @@
                                                     # LaTeX read raw from a file or stdin
     gpdf-cli math-score --ref DIR_or_text.md --cand DIR_or_text.md --out DIR [--pages RANGE]
     gpdf-cli math-check-pages DIR [--out FILE.json]       # delimiters, row breaks, braces, flags
+    gpdf-cli math-page-map FILE.pdf --printed 218,226-227 [--out FILE.json]
+                                                    # the file page that carries a printed page
     gpdf-cli math-invention-check EXPORT [--source FILE] [--ocr-lang L] [--dry-run]
                                                     # flag paragraphs the page does not hold
     gpdf-cli math-crosscheck --spec FILE --out DIR [--scipy-python PATH] [--formulas FILE]
@@ -545,6 +547,20 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the pages folder, a math-export folder with pages/, or a text.md")
     mk.add_argument("--out", metavar="FILE", type=Path,
                     help="write every problem, with its formula, to this JSON file")
+    mm = sub.add_parser("math-page-map", help="the file page that carries a printed page number",
+                        description="For each printed page number, find the file page of a PDF "
+                                    "whose running head or foot carries it (text layer, first "
+                                    "and last lines of each page only), settled by the "
+                                    "neighbouring pages; a page without a number of its own (a "
+                                    "chapter opener) is placed between its neighbours. One line "
+                                    "per page on screen; exit code 2 when a page was not placed "
+                                    "(not found, or several places fit).")
+    mm.add_argument("source", metavar="FILE.pdf", type=Path, help="the PDF (needs a text layer)")
+    mm.add_argument("--printed", required=True, metavar="PAGES",
+                    help="printed page numbers, e.g. 218,223,226-227")
+    mm.add_argument("--edge-lines", type=int, default=4, metavar="N",
+                    help="how many first and last lines of a page count as its edge (default 4)")
+    mm.add_argument("--out", metavar="FILE", type=Path, help="write the rows to this JSON file")
     mi = sub.add_parser("math-invention-check", help="flag engine-invented paragraphs",
                         description="Compare every paragraph of an export's pages with the page's "
                                     "text layer (when usable) or Tesseract on a 300 dpi render, "
@@ -718,6 +734,8 @@ def main(argv: list[str] | None = None) -> int:
         return _math_score_main(args)
     if args.command == "math-check-pages":
         return _math_check_pages_main(args)
+    if args.command == "math-page-map":
+        return _math_page_map_main(args)
     if args.command == "math-invention-check":
         return _math_invention_check_main(args)
     if args.command == "math-watch":
@@ -1260,6 +1278,20 @@ def _math_check_pages_main(args) -> int:
         return EXIT_ERROR
     print(check.report(res))
     return EXIT_UNREVIEWED if res["problems"] else EXIT_OK
+
+
+def _math_page_map_main(args) -> int:
+    from gpdf.pipeline.mathocr import pagemap
+
+    try:
+        res = pagemap.run(args.source, args.printed, args.edge_lines)
+        if args.out:
+            pagemap.write(res, args.out)
+    except (pagemap.PageMapError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(pagemap.report(res))
+    return EXIT_UNREVIEWED if any(r["file"] is None for r in res["rows"]) else EXIT_OK
 
 
 def _math_invention_check_main(args) -> int:
