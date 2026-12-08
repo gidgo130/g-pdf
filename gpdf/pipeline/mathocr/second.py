@@ -5,7 +5,9 @@ r"""The basic tier as a second opinion on the standard tier's displays.
 order; a display the other tier split in two is joined). ``strip_bars`` removes the
 engine artifact of a \left| ... \right| (or \right.) wrapped around a whole display,
 only when the second tier's reading of that display carries no such bars: real
-absolute values exist, and a display both tiers wrap stays as it is.
+absolute values exist, and a display both tiers wrap stays as it is. A one-sided bar
+(\left| closed by \right.) is never mathematics and is stripped without a second
+opinion. Punctuation after the closing delimiter is kept.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from gpdf.pipeline.mathocr import align
 from gpdf.pipeline.mathocr import latex as L
 from gpdf.pipeline.mathocr.assemble import Display, Page, display_md
 
-BARS_RE = re.compile(r"^\s*\\left\s*\|\s*(.*?)\s*\\right\s*[|.]\s*$", re.S)
+BARS_RE = re.compile(r"^\s*\\left\s*\|\s*(.*?)\s*\\right\s*([|.])\s*([.,;:]?)\s*$", re.S)
 
 
 def pair_displays(displays: list[Display], others: list[str]) -> list[tuple[Display, str | None]]:
@@ -46,12 +48,15 @@ def strip_bars(page: Page, pairs: list[tuple[Display, str | None]]) -> int:
     fixes = []
     for n, (d, other) in enumerate(pairs, 1):
         m = BARS_RE.match(d.latex)
-        if not m or other is None or _has_bars(other):
+        if not m:
+            continue
+        one_sided = m.group(2) == "."
+        if not one_sided and (other is None or _has_bars(other)):
             continue
         before, after = d.latex, m.group(1)
         if not after or any("left" in p or "right" in p for p in L.balance_problems(after)):
             continue                      # the bars are not one pair round the whole
-        d.latex = after
+        d.latex = after = after + m.group(3)
         for it in page.items:
             if it.display is d:
                 it.md = display_md(d)

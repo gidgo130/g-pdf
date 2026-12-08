@@ -320,6 +320,36 @@ def test_missing_display_from_marker_the_basic_tier_and_the_layout():
         ("p008-m01", "the basic tier has a display the standard tier lacks")]
 
 
+def test_an_equation_number_read_as_a_text_line_is_a_review_item():
+    def num(text, x0, y0, x1=None, y1=None):
+        return {"type": "text", "bbox": [x0, y0, x1 or x0 + 0.05, y1 or y0 + 0.02],
+                "content": [{"type": "text", "content": text}]}
+
+    blocks = [
+        P("Some prose.", y=0.1),
+        {"type": "equation", "bbox": [0.3, 0.2, 0.5, 0.26], "content": r"p = q r"},
+        num("(2.8)", 0.85, 0.22),                     # beside the untagged display: names it
+        num("(2.9)", 0.85, 0.5),                      # nothing on its row: a missing display
+        {"type": "equation", "bbox": [0.3, 0.7, 0.5, 0.76], "content": r"s = t \tag{2.10}"},
+        num("(2.10)", 0.85, 0.72),                    # already carried by a display
+        num("(3)", 0.85, 0.8), num("(a)", 0.85, 0.85),  # not equation numbers
+    ]
+    pg = page(blocks, file=12)
+    items = flags.review_items(pg, {"displays": [r"p = q r", r"s = t \tag{2.10}"],
+                                    "paragraphs": []})
+    orphans = [it for it in items if it.id.startswith("p012-o")]
+    assert [(it.id, it.kind, it.tag) for it in orphans] == [
+        ("p012-o01", "tag", "2.8"), ("p012-o02", "missing_display", "2.9")]
+    named, lost = orphans
+    assert named.latex_primary == "p = q r"
+    assert named.reasons == ["equation number (2.8) read as a text line beside untagged display 1"]
+    assert named.bbox == [0.3, 0.2, 0.9, 0.26]        # the display and its number
+    assert lost.latex_primary is None
+    assert lost.reasons == ["equation number (2.9) read as a text line; no display on its row"]
+    assert lost.bbox[0] == 0.1 and lost.bbox[2] == 0.9 and lost.bbox[1] < 0.5 < 0.52 < lost.bbox[3]
+    assert "(2.8)" in pg.render()                     # the page text is left as it is
+
+
 @pytest.mark.parametrize("mode, flagged", [
     ("basic", ["x", "z"]), ("marker", ["y", "z"]), ("either", ["x", "y", "z"]), ("both", ["z"]),
 ])

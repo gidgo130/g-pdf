@@ -51,7 +51,8 @@
     gpdf-cli math-crosscheck --spec FILE --out DIR [--scipy-python PATH] [--formulas FILE]
                                                     # transcribed formulas against SciPy
                                                     # through the book's parametrisation
-    gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S] -- CMD ...
+    gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S]
+                        [--wait-engines MIN] -- CMD ...
                                                     # run a long step, stop it when its log
                                                     # and cache stop growing (exit code 3)
                                                     # score a transcription against a reference
@@ -660,6 +661,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "machines); otherwise exit code 4 and nothing is started")
     mw.add_argument("--wait-free", type=float, default=0.0, metavar="MINUTES",
                     help="with --min-free-gb: wait up to this long for the memory (default 0)")
+    mw.add_argument("--wait-engines", type=float, metavar="MINUTES",
+                    help="before starting, wait up to MINUTES while another OCR engine "
+                         "(math-export, MinerU, Marker/Surya) runs on this machine; if one still "
+                         "runs, start nothing and exit 3 (one GPU engine at a time)")
     mw.add_argument("cmd", nargs=argparse.REMAINDER, metavar="-- CMD ...")
     return p
 
@@ -689,6 +694,15 @@ def _math_watch_main(args, parser) -> int:
     cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
     if not cmd:
         parser.error("math-watch needs the command after --")
+    if args.wait_engines is not None:
+        from gpdf.pipeline.mathocr import busy
+
+        left = busy.wait_until_free(args.wait_engines, poll=min(20.0, max(args.poll, 0.1)),
+                                    exclude={os.getpid(), os.getppid()})
+        if left:
+            print(f"{args.step or 'step'}: not started: another engine still runs after "
+                  f"{args.wait_engines:g} min (pid {', '.join(str(p) for p, _ in left[:5])})")
+            return watch.EXIT_STALLED
     low = None
     if args.min_free_gb is not None:
         from gpdf.pipeline.mathocr import memguard
