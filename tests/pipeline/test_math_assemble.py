@@ -103,6 +103,18 @@ def test_engine_math_cannot_unbalance_the_delimiters_either():
     assert pg.displays[0].tag is None and "junk" not in pg.render()
 
 
+def test_a_tag_with_a_roman_appendix_number_is_kept_whole():
+    # chapter appendices numbered 2.I, 2.II, ...: the tag is (2.I.1), not (2)
+    pg = page([EQ(r"u(x) = 3 x\tag{2.I.1}", 0.3), EQ(r"v(x) = x^2\tag{2.IV.12a}", 0.5),
+               EQ(r"w = 0\tag{2.1.6}", 0.7)])
+    assert [d.tag for d in pg.displays] == ["2.I.1", "2.IV.12a", "2.1.6"]
+
+
+def test_a_comma_read_for_the_dot_of_a_tag_is_a_dot():
+    pg = page([EQ(r"u = 1\tag{2,4,8}", 0.3), EQ(r"v = 2\tag{2,II.3}", 0.5)])
+    assert [d.tag for d in pg.displays] == ["2.4.8", "2.II.3"]
+
+
 def test_prose_cannot_unbalance_the_math_delimiters():
     pg = page([P("Costs $5 and \\(not math\\) here", ("eq", "x"), "end.")])
     md = pg.render()
@@ -257,3 +269,26 @@ def test_label_flags_and_the_marker():
     pg = page([T("Body.", 0.3)], file=64, label=Label(None, None))
     assert {"type": "label_missing"} in pg.flags
     assert json.loads(pg.flags_json())[0] == {"type": "label_missing"}
+
+
+def test_an_equation_number_beside_an_untagged_display_becomes_its_tag():
+    def num(text, x0, y0):
+        return {"type": "text", "bbox": [x0, y0, x0 + 0.05, y0 + 0.02],
+                "content": [{"type": "text", "content": text}]}
+
+    pg = page([
+        num("(2.8)", 0.85, 0.12),                     # read before its display, on its row
+        T("Some prose.", 0.02),
+        {"type": "equation", "bbox": [0.3, 0.1, 0.5, 0.16], "content": r"p = q r"},
+        num("(2.9)", 0.85, 0.5),                      # nothing on its row: kept
+        {"type": "equation", "bbox": [0.3, 0.7, 0.5, 0.76], "content": r"s = t \tag{2.10}"},
+        num("(2.10)", 0.85, 0.72),                    # already carried: kept
+    ])
+    assert assemble.attach_orphan_tags(pg) == 1
+    assert [d.tag for d in pg.displays] == ["2.8", "2.10"]
+    assert body(pg) == ("Some prose.\n\n$$\np = q r\n\\tag{2.8}\n$$\n\n(2.9)\n\n"
+                        "$$\ns = t\n\\tag{2.10}\n$$\n\n(2.10)\n")
+    fix = [f for f in pg.flags if f["type"] == "auto_fix"]
+    assert fix == [{"type": "auto_fix", "what": "orphan_tag", "eq": "display 1 (2.8)",
+                    "note": "equation number read as a text line beside the display: "
+                            "attached as its tag, the line dropped"}]

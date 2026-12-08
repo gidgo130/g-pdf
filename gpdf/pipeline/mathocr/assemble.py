@@ -161,7 +161,8 @@ def _paragraph(block: dict, index: int) -> Paragraph:
     return Paragraph(index, s, inlines, block.get("bbox"))
 
 
-TAG_NUMBER_RE = re.compile(r"[A-Za-z0-9]+(?:\.[0-9]+)+[a-z]?|[0-9]+[a-z]?")
+# a dotted part may be a Roman numeral: chapter appendices numbered 3.I, 3.II give (3.I.1)
+TAG_NUMBER_RE = re.compile(r"[A-Za-z0-9]+(?:\.(?:[0-9]+|[IVX]+))+[a-z]?|[0-9]+[a-z]?")
 
 
 def _math(tex: str) -> str:
@@ -174,7 +175,7 @@ def _display(block: dict, index: int) -> Display:
     body, tag = L.split_tag(raw)
     body = _math(TRAILING_SPACE_RE.sub("", body.strip()).strip())
     if tag:
-        m = TAG_NUMBER_RE.search(tag)
+        m = TAG_NUMBER_RE.search(tag.replace(",", "."))   # (3,9,8): commas read for dots
         tag = m.group(0) if m else None
     return Display(index, body, tag, block.get("bbox"), raw)
 
@@ -352,6 +353,49 @@ def assemble(blocks: list[dict], file: int, label: Label) -> Page:
     page.flags.append({"type": "summary", "display_formulas": len(page.displays),
                        "source": SOURCE})
     return page
+
+
+ORPHAN_TAG_RE = re.compile(r"^\(\s*((?:[A-Z]|\d+)(?:\.\d+)+[a-z]?)\s*\)$")
+
+
+def row_display(page: Page, bbox) -> tuple[int, Display] | None:
+    """The untagged display on the row of a text line at ``bbox`` and to its left (the
+    one reaching furthest right), as (display number, display), or None."""
+    x0, y0, x1, y1 = bbox
+    mid = (y0 + y1) / 2
+    row = [(n, d) for n, d in enumerate(page.displays, 1) if d.tag is None and d.bbox
+           and d.bbox[1] <= mid <= d.bbox[3] and d.bbox[2] <= x0 + 0.02]
+    return max(row, key=lambda nd: nd[1].bbox[2]) if row else None
+
+
+def attach_orphan_tags(page: Page) -> int:
+    """A text line that is only a dotted equation number such as "(6.51)", which no
+    display of the page carries, beside an untagged display on its row: the number
+    becomes that display's tag and the line is dropped (an auto_fix flag each). Returns
+    the number attached."""
+    tagged = {d.tag for d in page.displays if d.tag}
+    fixes, drop = [], set()
+    for k, it in enumerate(page.items):
+        p = it.paragraph
+        m = ORPHAN_TAG_RE.match(p.text.strip()) if it.kind == "para" and p else None
+        if not m or m.group(1) in tagged or not p.bbox:
+            continue
+        hit = row_display(page, p.bbox)
+        if hit is None:
+            continue
+        n, d = hit
+        d.tag = m.group(1)
+        tagged.add(d.tag)
+        for other in page.items:
+            if other.display is d:
+                other.md = display_md(d)
+        drop.add(k)
+        fixes.append({"type": "auto_fix", "what": "orphan_tag", "eq": f"display {n} ({d.tag})",
+                      "note": "equation number read as a text line beside the display: "
+                              "attached as its tag, the line dropped"})
+    page.items = [it for k, it in enumerate(page.items) if k not in drop]
+    page.flags[0:0] = fixes
+    return len(fixes)
 
 
 def link_split_displays(pages: list[Page]) -> None:
