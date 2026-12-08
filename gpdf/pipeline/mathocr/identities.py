@@ -344,7 +344,7 @@ def equations(latex: str, conditions: bool = False, keep_unsupported: bool = Fal
     equation on its row (or a row of its own that is only a relation), "" if none.
     ``keep_unsupported`` keeps an equation with a sum, an integral or dots in it (a reader that
     only cuts a piece out of a display; the identity check leaves those out). An "=" inside
-    braces or parentheses (\sum_{i = 1}^{n}) is never a split point."""
+    braces or parentheses (\\sum_{i = 1}^{n}) is never a split point."""
     body, _ = L.split_tag(latex)
     if NOT_IDENTITY.search(body) or UNSUPPORTED_ENV.search(body):
         return []

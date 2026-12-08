@@ -168,7 +168,7 @@ def test_inline_and_missing_display_recall(tmp_path):
     items = ITEMS + [
         {"id": "p010-inline", "file": 10, "kind": "inline", "reasons": ["1 inline spans differ"],
          "latex_primary": None, "latex_second": None,
-         "spans": [{"paragraph": 1, "latex_primary": "\sigma^3", "latex_second": "\sigma^2"},
+         "spans": [{"paragraph": 1, "latex_primary": "\\sigma^3", "latex_second": "\\sigma^2"},
                    {"paragraph": 1, "latex_primary": "y", "latex_second": "z"}]},
         {"id": "p012-m01", "file": 12, "kind": "missing_display",
          "reasons": ["Marker has a display the standard tier lacks"], "tag": "1.4",
@@ -270,9 +270,9 @@ def test_an_unreadable_or_invalid_flags_file_is_an_error_naming_it(tmp_path, cap
 
 
 def test_inline_exact_with_style_ignored(tmp_path):
-    ref = {"p010": '<!-- page printed="1" file="10" -->\n\nLet \(a\), \(X_1\) and \(b\).\n'}
-    cand = {"p010": ('<!-- page printed="1" file="10" -->\n\nLet \(\mathbf{a}\), '
-                     "\(\mathrm{X}_{1}\) and \(c\).\n")}
+    ref = {"p010": '<!-- page printed="1" file="10" -->\n\nLet \\(a\\), \\(X_1\\) and \\(b\\).\n'}
+    cand = {"p010": ('<!-- page printed="1" file="10" -->\n\nLet \\(\\mathbf{a}\\), '
+                     "\\(\\mathrm{X}_{1}\\) and \\(c\\).\n")}
     s, _ = score.run(write(tmp_path / "r", ref, {}), write(tmp_path / "c", cand, {}),
                      tmp_path / "out")
     assert s["inline_exact_pct"] == 0.0 and s["inline_style_free_pct"] == 66.7

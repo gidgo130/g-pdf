@@ -398,7 +398,7 @@ def test_a_markdown_table_with_an_empty_heading_row_keeps_its_first_body_row():
     # a label | formula table has no column headings: its heading row is "| | |"; that row is a heading, not the
     # |---| separator, so the first body row ("pmf") is a body row the entry can name
     page = ("<!-- page printed=\"1\" file=\"5\" -->\n\n**Bernoulli(p)**\n\n| | |\n|---|---|\n"
-            "| pmf | \(P(X = x) = p^{x}(1 - p)^{1 - x}\) |\n| mgf | \(M(t) = 1 - p + p e^{t}\) |\n")
+            "| pmf | \\(P(X = x) = p^{x}(1 - p)^{1 - x}\\) |\n| mgf | \\(M(t) = 1 - p + p e^{t}\\) |\n")
     names, body = C.tables(page)[0]
     assert [r[0] for r in body] == ["pmf", "mgf"]
     assert C.locate({5: page}, {"page": 5, "table": 1, "row": "pmf", "col": 2})[3].startswith("P(X = x)")
@@ -434,7 +434,7 @@ def test_an_equals_sign_inside_braces_or_parentheses_is_not_a_split_point(latex,
     assert I.equations(latex, keep_unsupported=True) == [(lhs, rhs)]
     assert C.cut(latex, None, 0)[0] == rhs          # an equation entry reaches a sum display
     # the identity check still leaves a sum, an integral or a product out, as documented
-    if lhs.startswith(("\sum", "\prod", "\int")):
+    if lhs.startswith(("\\sum", "\\prod", "\\int")):
         assert I.equations(latex) == []
 
 

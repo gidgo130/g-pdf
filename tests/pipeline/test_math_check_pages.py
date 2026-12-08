@@ -167,8 +167,8 @@ def _dup_kinds(res):
 
 def test_two_markers_with_the_same_src_and_file_are_a_duplicate_page(tmp_path):
     text = tmp_path / "text.md"
-    text.write_text('<!-- page printed="1" file="" src="x.png" -->\n\nA \(a\).\n'
-                    '\n<!-- page printed="2" file="" src="x.png" -->\n\nB \(b\).\n', "utf-8")
+    text.write_text('<!-- page printed="1" file="" src="x.png" -->\n\nA \\(a\\).\n'
+                    '\n<!-- page printed="2" file="" src="x.png" -->\n\nB \\(b\\).\n', "utf-8")
     res = check.check_pages(text)
     assert _dup_kinds(res) == [("x.png#", "markers at lines 1 and 5")]
     assert res["pages"] == 2 and res["counts"]["duplicate_page"] == 1        # nothing merged

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from gpdf.pipeline.manuals import write_atomic
 from gpdf.pipeline.mathocr import latex as L
@@ -51,6 +51,12 @@ def _jsonl(path: Path) -> list[dict]:
 
 def _key(latex: str | None) -> str:
     return " ".join((latex or "").split())
+
+
+def input_name(path: str | None) -> str | None:
+    """The base name of the source path in meta.json, whichever system wrote it: Windows
+    rules, so both / and \\ separate (on Linux, Path would keep 'C:\\books\\book.pdf' whole)."""
+    return PureWindowsPath(path or "").name or None
 
 
 def _sampled_accepts(review_dirs) -> dict[int, list[tuple[str, str]]]:
@@ -376,7 +382,7 @@ def write(export, out=None, reviewer: str | None = None, meta=None, review_dirs=
         "engines": engines,
         "ocr_mode": opts.get("ocr_mode"),
         "dpi": src_meta.get("dpi"),
-        "input": {"file": Path(src.get("path", "")).name or None, "sha256": src.get("sha256"),
+        "input": {"file": input_name(src.get("path")), "sha256": src.get("sha256"),
                   "pages": opts.get("pages"),
                   **({"djvu": src_meta["djvu"]} if src_meta.get("djvu") else {})},
         "reviewer_model": reviewer,
