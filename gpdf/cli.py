@@ -56,6 +56,9 @@
                                                     # (images byte-identical), for re-OCR
     gpdf-cli set-metadata IN -o OUT [--title T] [--author A] [--subject S] [--keywords K]
                         [--clear-dates]             # document info; pages untouched
+    gpdf-cli toc-bookmarks IN --spec FILE [-o OUT] [--report FILE]
+                                                    # bookmarks from a printed contents,
+                                                    # each checked against its page
     gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S]
                         [--wait-engines MIN] -- CMD ...
                                                     # run a long step, stop it when its log
@@ -698,6 +701,29 @@ def build_parser() -> argparse.ArgumentParser:
     sm.add_argument("--clear-dates", action="store_true",
                     help="remove the creation and modification dates")
     sm.add_argument("--force", action="store_true", help="replace an existing OUT")
+    tb = sub.add_parser("toc-bookmarks", help="bookmarks from a printed table of contents",
+                        description="Place every entry of a bookmark spec on its file page and "
+                                    "check it: the share of the title's words (4+ letters) found "
+                                    "on that page. Spec lines: level|page|title, page a printed "
+                                    "arabic number or fN for file page N; '#offset FROM-TO:N' "
+                                    "says printed pages FROM..TO sit at file page printed+N (TO "
+                                    "may be empty); other # lines are comments. Without "
+                                    "#offset lines, printed numbers are found in the pages' own "
+                                    "running heads and feet. With -o, write IN with exactly "
+                                    "these bookmarks. A weak entry is written where the spec "
+                                    "says and reported with the best page nearby, never moved "
+                                    "(exit code 2); an entry that cannot be placed stops the "
+                                    "write (exit code 1).")
+    tb.add_argument("input", metavar="IN", type=Path, help="the PDF")
+    tb.add_argument("--spec", metavar="FILE", type=Path, required=True,
+                    help="the bookmark spec (UTF-8 text)")
+    tb.add_argument("-o", "--out", metavar="OUT", type=Path,
+                    help="the new PDF (never the source); without it, check only")
+    tb.add_argument("--report", metavar="FILE", type=Path,
+                    help="write every entry's page, evidence and match to this JSON file")
+    tb.add_argument("--min-match", type=float, default=0.6, metavar="X",
+                    help="an entry is weak below this share of its title's words (default 0.6)")
+    tb.add_argument("--force", action="store_true", help="replace an existing OUT")
     return p
 
 
@@ -835,7 +861,7 @@ def main(argv: list[str] | None = None) -> int:
     return EXIT_ERROR
 
 
-FINISH_COMMANDS = ("strip-text", "set-metadata")
+FINISH_COMMANDS = ("strip-text", "set-metadata", "toc-bookmarks")
 
 
 def _finish_main(args) -> int:
@@ -861,11 +887,40 @@ def _finish_main(args) -> int:
                 print("note: the file also has XMP metadata, which was not changed; some "
                       "readers show that instead")
             return EXIT_OK
+        if args.command == "toc-bookmarks":
+            return _toc_bookmarks(args, finish)
     except (ocr.OcrError, OSError) as e:
         print(f"gpdf-cli: error: {e}", file=sys.stderr)
     except Exception as e:  # noqa: BLE001 - one line for the user, not a traceback
         print(f"gpdf-cli: unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
     return EXIT_ERROR
+
+
+def _toc_bookmarks(args, finish) -> int:
+    res = finish.toc_bookmarks(args.input, args.spec, args.out, args.min_match,
+                               force=args.force)
+    for e in res["unplaced"]:
+        print(f"NOT PLACED  p. {e['page']:>5}  {e['title']}  (spec line {e['line']})")
+    for e in res["weak"]:
+        b = e["best_near"]
+        print(f"WEAK  p. {e['page']:>5} -> file {e['file']:>4}  match {e['match']:.2f}  "
+              f"best near: file {b['file']} ({b['match']:.2f})  {e['title']}")
+    if args.report:
+        import json
+
+        args.report.write_text(json.dumps(res, indent=1, ensure_ascii=False) + "\n",
+                               encoding="utf-8")
+    print(f"{len(res['entries'])} entries: {len(res['unplaced'])} not placed, "
+          f"{len(res['weak'])} weak; file - printed page offsets: {res['offsets'] or 'none'}")
+    if res["written"]:
+        print(f"wrote {res['output']}")
+    elif args.out is None:
+        print("check only (no -o): nothing written")
+    else:
+        print("nothing written: fix the entries that could not be placed")
+    if res["unplaced"]:
+        return EXIT_ERROR
+    return EXIT_UNREVIEWED if res["weak"] else EXIT_OK
 
 
 def _ocr_main(args, parser) -> int:

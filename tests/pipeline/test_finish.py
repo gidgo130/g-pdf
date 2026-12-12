@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""gpdf-cli finishing steps: strip-text, set-metadata."""
+"""gpdf-cli finishing steps: strip-text, set-metadata, toc-bookmarks."""
 
 import hashlib
 import io
+import json
 
 import pytest
 
@@ -162,3 +163,85 @@ def test_cli_set_metadata(scans, tmp_path, capsys):
         assert d.metadata["author"] == "A. Smith; B. Jones"
     assert cli.main(["set-metadata", str(scans), "-o", str(tmp_path / "x.pdf")]) == 1
     assert "nothing to change" in capsys.readouterr().err
+
+
+def book_with_page_numbers(path, n=8, first_printed=1, offset=2):
+    """``n`` pages; file page f carries a chapter heading and, from file page offset+1 on,
+    the printed number f - offset at its foot."""
+    doc = pymupdf.open()
+    for f in range(1, n + 1):
+        page = doc.new_page(width=300, height=400)
+        page.insert_text((30, 50), f"Chapter heading {CHAPTERS[f - 1]} process", fontsize=12)
+        page.insert_text((30, 100), "Body text of the page.", fontsize=10)
+        if f > offset:
+            page.insert_text((140, 385), str(f - offset), fontsize=9)
+    doc.set_toc([[1, "Old bookmark", 1]])
+    doc.save(path, deflate=True)
+    return path
+
+
+CHAPTERS = ["Contents", "Preface", "Variation", "Capability", "Sampling", "Inspection",
+            "Reliability", "Appendix"]
+
+
+def test_toc_bookmarks_places_printed_pages_and_writes(tmp_path):
+    src = book_with_page_numbers(tmp_path / "b.pdf")
+    spec = tmp_path / "spec.txt"
+    spec.write_text("# from the printed contents\n1|f2|Preface\n1|1|Variation\n"
+                    "2|2|Process capability\n1|4|Inspection\n", encoding="utf-8")
+    out = tmp_path / "out.pdf"
+    res = finish.toc_bookmarks(src, spec, out)
+    assert res["written"] and not res["unplaced"] and res["offsets"] == [2]
+    assert [w["title"] for w in res["weak"]] == []
+    with pymupdf.open(out) as d:
+        assert d.get_toc() == [[1, "Preface", 2], [1, "Variation", 3],
+                               [2, "Process capability", 4], [1, "Inspection", 6]]
+
+
+def test_toc_bookmarks_declared_offset_and_weak_entry(tmp_path):
+    src = book_with_page_numbers(tmp_path / "b.pdf")
+    spec = tmp_path / "spec.txt"
+    spec.write_text("#offset 1-:2\n1|1|Variation\n1|3|Reliability\n", encoding="utf-8")
+    res = finish.toc_bookmarks(src, spec)                          # check only
+    assert not res["written"]
+    assert [e["evidence"] for e in res["entries"]] == ["declared offset"] * 2
+    (weak,) = res["weak"]                                          # p. 3 is Sampling
+    assert weak["title"] == "Reliability" and weak["file"] == 5
+    assert weak["best_near"] == {"file": 7, "match": 1.0}          # reported, not moved
+
+
+def test_toc_bookmarks_unplaced_entry_writes_nothing(tmp_path):
+    src = book_with_page_numbers(tmp_path / "b.pdf")
+    spec = tmp_path / "spec.txt"
+    spec.write_text("1|1|Variation\n1|40|Nowhere\n", encoding="utf-8")
+    out = tmp_path / "out.pdf"
+    res = finish.toc_bookmarks(src, spec, out)
+    assert [e["title"] for e in res["unplaced"]] == ["Nowhere"]
+    assert not res["written"] and not out.exists()
+
+
+@pytest.mark.parametrize("spec, msg", [
+    ("2|1|Starts at level two\n", "level 2 after level 0"),
+    ("1|1|A\n3|2|B\n", "level 3 after level 1"),
+    ("1|x|Bad page\n", "spec line 1"),
+    ("just a title\n", "spec line 1"),
+    ("# only a comment\n", "no entries"),
+])
+def test_toc_spec_errors(spec, msg):
+    with pytest.raises(finish.FinishError, match=msg):
+        finish.parse_toc_spec(spec)
+
+
+def test_cli_toc_bookmarks(tmp_path, capsys):
+    src = book_with_page_numbers(tmp_path / "b.pdf")
+    spec = tmp_path / "spec.txt"
+    spec.write_text("1|1|Variation\n1|3|Reliability\n", encoding="utf-8")
+    out, rep = tmp_path / "out.pdf", tmp_path / "toc.json"
+    assert cli.main(["toc-bookmarks", str(src), "--spec", str(spec), "-o", str(out),
+                     "--report", str(rep)]) == 2                   # written, one weak entry
+    text = capsys.readouterr().out
+    assert "WEAK" in text and "Reliability" in text and f"wrote {out}" in text
+    assert json.loads(rep.read_text("utf-8"))["weak"][0]["best_near"]["file"] == 7
+    spec.write_text("1|1|Variation\n", encoding="utf-8")
+    assert cli.main(["toc-bookmarks", str(src), "--spec", str(spec)]) == 0
+    assert "check only" in capsys.readouterr().out

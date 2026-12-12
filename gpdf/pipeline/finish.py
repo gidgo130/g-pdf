@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Finishing steps for a book PDF (gpdf-cli strip-text, set-metadata).
+"""Finishing steps for a book PDF (gpdf-cli strip-text, set-metadata, toc-bookmarks).
 
 Every step writes a new file, never the source: through ``ocr.save`` (a temporary file in
 the output's folder, reopened and checked, then renamed). Steps that must not touch the
@@ -11,6 +11,8 @@ its raw bytes then differ from the source's.)
 from __future__ import annotations
 
 import hashlib
+import re
+import unicodedata
 from pathlib import Path
 
 import pymupdf
@@ -164,3 +166,121 @@ def set_metadata(src, out, fields, clear_dates=False, force=False) -> dict:
         doc.close()
     return {"metadata": meta, "changed": sorted(change) + (["dates"] if clear_dates else []),
             "xmp": xmp, "output": str(out)}
+
+
+# --- toc-bookmarks ---------------------------------------------------------------------
+
+NEAR = 3                    # pages either side searched for a better match of a weak entry
+
+
+def _toc_words(s) -> list[str]:
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    return re.findall(r"[a-z]{4,}", s)
+
+
+def title_share(title, text) -> float:
+    """Share of the title's words (4+ letters) found in ``text``; 1.0 for a title without any."""
+    tw, pw = _toc_words(title), set(_toc_words(text))
+    return round(sum(w in pw for w in tw) / len(tw), 2) if tw else 1.0
+
+
+def parse_toc_spec(text) -> tuple[list[dict], list[tuple[int, int, int]]]:
+    """(entries, offsets) of a bookmark spec: one `level|page|title` line per entry, page a
+    printed arabic number or `fN` for file page N; `#offset FROM-TO:N` lines say printed
+    pages FROM..TO sit at file page printed+N (TO may be empty: to the end); other lines
+    starting with # are comments."""
+    entries, offsets = [], []
+    for n, ln in enumerate(text.splitlines(), 1):
+        if not ln.strip():
+            continue
+        try:
+            if ln.startswith("#offset"):
+                rng, k = ln.split()[1].split(":")
+                a, b = rng.split("-")
+                offsets.append((int(a), int(b) if b else 10**9, int(k)))
+                continue
+            if ln.startswith("#"):
+                continue
+            lvl, page, title = ln.split("|", 2)
+            page, title = page.strip(), title.strip()
+            if not title or not (page[1:] if page.startswith("f") else page).isdigit():
+                raise ValueError
+            entries.append({"line": n, "level": int(lvl), "page": page, "title": title})
+        except ValueError:
+            raise FinishError(f"spec line {n}: expected level|page|title (page 12 or f5) "
+                              f"or #offset FROM-TO:N, got {ln!r}") from None
+    if not entries:
+        raise FinishError("the spec has no entries")
+    prev = 0
+    for e in entries:
+        if not 1 <= e["level"] <= prev + 1:
+            raise FinishError(f"spec line {e['line']}: level {e['level']} after level {prev} "
+                              "(the first entry is level 1; a level goes down one at a time)")
+        prev = e["level"]
+    return entries, offsets
+
+
+def place_toc(texts, entries, offsets, min_match=0.6) -> list[dict]:
+    """Each entry with its file page (1-based or None), the evidence, and the share of its
+    title's words on that page; a weak entry also gets the best page within NEAR. Printed
+    numbers are placed by the declared offsets when there are any, else by the page
+    numbers in the pages' running heads and feet (mathocr.pagemap.locate)."""
+    from gpdf.pipeline.mathocr.pagemap import locate
+
+    n = len(texts)
+    printed = sorted({int(e["page"]) for e in entries if not e["page"].startswith("f")})
+    if offsets:
+        placed = {}
+        for p in printed:
+            k = next((k for a, b, k in offsets if a <= p <= b), None)
+            f = p + k if k is not None and 1 <= p + k <= n else None
+            placed[p] = {"file": f, "evidence": "declared offset" if f else "not_found"}
+    else:
+        placed = {r["printed"]: r for r in locate(texts, printed)}
+    out = []
+    for e in entries:
+        e = dict(e)
+        if e["page"].startswith("f"):
+            f = int(e["page"][1:])
+            e["file"], e["evidence"] = (f, "file page") if 1 <= f <= n else (None, "not_found")
+        else:
+            r = placed[int(e["page"])]
+            e["file"], e["evidence"] = r["file"], r["evidence"]
+        if e["file"] is not None:
+            e["match"] = title_share(e["title"], texts[e["file"] - 1])
+            if e["match"] < min_match:
+                near = range(max(1, e["file"] - NEAR), min(n, e["file"] + NEAR) + 1)
+                best = max(near, key=lambda f: title_share(e["title"], texts[f - 1]))
+                e["best_near"] = {"file": best, "match": title_share(e["title"], texts[best - 1])}
+        out.append(e)
+    return out
+
+
+def toc_bookmarks(src, spec, out=None, min_match=0.6, force=False) -> dict:
+    """Place and check the bookmarks of ``spec`` (a file, see parse_toc_spec) on ``src``;
+    with ``out``, write ``src`` with exactly these bookmarks (the old ones replaced). An
+    entry that cannot be placed stops the write; a weak one is written where the spec
+    says and reported, never moved."""
+    src = Path(src)
+    try:
+        text = Path(spec).read_text(encoding="utf-8")
+    except OSError as e:
+        raise FinishError(f"cannot read the spec: {e}") from None
+    entries, offsets = parse_toc_spec(text)
+    if out is not None:
+        check_output(src, out, force)
+    doc = open_pdf(src)
+    try:
+        placed = place_toc([p.get_text() for p in doc], entries, offsets, min_match)
+        unplaced = [e for e in placed if e["file"] is None]
+        weak = [e for e in placed if "best_near" in e]
+        res = {"entries": placed, "unplaced": unplaced, "weak": weak, "written": False,
+               "offsets": sorted({e["file"] - int(e["page"]) for e in placed
+                                  if e["file"] and not e["page"].startswith("f")})}
+        if out is not None and not unplaced:
+            doc.set_toc([[e["level"], e["title"], e["file"]] for e in placed])
+            save_checked(doc, src, out)
+            res["written"], res["output"] = True, str(out)
+    finally:
+        doc.close()
+    return res
