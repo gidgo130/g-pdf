@@ -51,6 +51,9 @@
     gpdf-cli math-crosscheck --spec FILE --out DIR [--scipy-python PATH] [--formulas FILE]
                                                     # transcribed formulas against SciPy
                                                     # through the book's parametrisation
+    gpdf-cli strip-text IN -o OUT --pages RANGE|all|with-text
+                                                    # remove the text layer of those pages
+                                                    # (images byte-identical), for re-OCR
     gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S]
                         [--wait-engines MIN] -- CMD ...
                                                     # run a long step, stop it when its log
@@ -666,6 +669,18 @@ def build_parser() -> argparse.ArgumentParser:
                          "(math-export, MinerU, Marker/Surya) runs on this machine; if one still "
                          "runs, start nothing and exit 3 (one GPU engine at a time)")
     mw.add_argument("cmd", nargs=argparse.REMAINDER, metavar="-- CMD ...")
+    st = sub.add_parser("strip-text", help="remove the text layer of chosen pages (new file)",
+                        description="Write OUT: IN without the text of the chosen pages, so "
+                                    "`gpdf-cli ocr` can redo a poor OCR layer. Images and vector "
+                                    "art are kept; every image stream is compared byte for byte "
+                                    "and nothing is written if one changed.")
+    st.add_argument("input", metavar="IN", type=Path, help="the PDF")
+    st.add_argument("-o", "--out", metavar="OUT", type=Path, required=True,
+                    help="the new PDF (never the source)")
+    st.add_argument("--pages", metavar="RANGE", required=True,
+                    help="1-based pages, e.g. 6-8,44; 'all'; or 'with-text' (every page "
+                         "that has text)")
+    st.add_argument("--force", action="store_true", help="replace an existing OUT")
     return p
 
 
@@ -779,6 +794,8 @@ def main(argv: list[str] | None = None) -> int:
         return _math_watch_main(args, parser)
     if args.command == "math-crosscheck":
         return _math_crosscheck_main(args)
+    if args.command in FINISH_COMMANDS:
+        return _finish_main(args)
     if args.sheet_only:
         for flag, on in (("--dry-run", args.dry_run), ("--no-sheet", args.no_sheet),
                          ("--report", args.report), ("--accept-flagged", args.accept_flagged)):
@@ -795,6 +812,30 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _split(args, split)
     except (split.SplitError, DecisionsError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 - one line for the user, not a traceback
+        print(f"gpdf-cli: unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
+    return EXIT_ERROR
+
+
+FINISH_COMMANDS = ("strip-text",)
+
+
+def _finish_main(args) -> int:
+    try:
+        from gpdf.pipeline import finish, ocr
+    except ModuleNotFoundError as e:
+        if e.name in ("numpy", "PIL"):
+            print(f"gpdf-cli: {PREP_HINT}", file=sys.stderr)
+            return EXIT_ERROR
+        raise
+    try:
+        if args.command == "strip-text":
+            res = finish.strip_text(args.input, args.out, args.pages, force=args.force)
+            print(f"wrote {res['output']}: text removed from {len(res['pages'])} page(s): "
+                  f"p. {_pages(res['pages'])}")
+            return EXIT_OK
+    except (ocr.OcrError, OSError) as e:
         print(f"gpdf-cli: error: {e}", file=sys.stderr)
     except Exception as e:  # noqa: BLE001 - one line for the user, not a traceback
         print(f"gpdf-cli: unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
