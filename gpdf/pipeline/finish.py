@@ -68,11 +68,21 @@ def select_pages(doc, spec) -> list[int]:
     return parse_pages(spec, len(doc))
 
 
+def _annots_array(doc, page) -> str | None:
+    """The page's /Annots as an array literal (an indirect array read through), or None."""
+    kind, val = doc.xref_get_key(page.xref, "Annots")
+    if kind == "xref":
+        val = doc.xref_object(int(val.split()[0]), compressed=True)
+        kind = "array" if val.startswith("[") else kind
+    return val if kind == "array" else None
+
+
 def strip_page_text(doc, index) -> None:
-    """Remove every text object of page ``index``; images and vector art are kept.
-    Redacted in the unrotated frame, past the page edges (OCR words can sit just
+    """Remove every text object of page ``index``; images, vector art and annotations
+    (links included: the same objects) are kept. Redacted in the unrotated frame, past the page edges (OCR words can sit just
     outside them)."""
     page = doc[index]
+    annots = _annots_array(doc, page)      # the redaction drops links from it: set it back
     rot = page.rotation
     page.set_rotation(0)
     m = page.mediabox
@@ -81,6 +91,8 @@ def strip_page_text(doc, index) -> None:
                           graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
     page.set_rotation(rot)
+    if annots is not None:
+        doc.xref_set_key(page.xref, "Annots", annots)
 
 
 def strip_pages(doc, indices) -> None:

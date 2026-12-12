@@ -77,6 +77,27 @@ def test_strip_text_only_the_chosen_pages(scans, tmp_path):
     assert n[0] > 0 and n[1:3] == [0, 0]
 
 
+def test_strip_text_keeps_links(tmp_path):
+    src, out = tmp_path / "links.pdf", tmp_path / "out.pdf"
+    doc = pymupdf.open()
+    scan_page(doc)
+    scan_page(doc, rotation=90)
+    for page in doc:
+        page.insert_link({"kind": pymupdf.LINK_GOTO, "from": pymupdf.Rect(30, 40, 200, 70),
+                          "page": 1 - page.number})
+        page.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(30, 90, 200, 110),
+                          "uri": "https://example.org/"})
+    doc.save(src, deflate=True)
+    finish.strip_text(src, out, "all")
+    with pymupdf.open(src) as a, pymupdf.open(out) as b:
+        for i in range(2):
+            assert b[i].get_text("words") == []
+            assert list(b[i].annots()) == []                       # no redaction left over
+            keep = ("kind", "from", "page", "uri")
+            assert ([{k: ln.get(k) for k in keep} for ln in b[i].get_links()]
+                    == [{k: ln.get(k) for k in keep} for ln in a[i].get_links()])
+
+
 def test_strip_text_refusals(scans, tmp_path):
     out = tmp_path / "out.pdf"
     with pytest.raises(finish.FinishError, match="source file"):
