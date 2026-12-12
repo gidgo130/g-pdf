@@ -679,9 +679,11 @@ def build_parser() -> argparse.ArgumentParser:
     mw.add_argument("cmd", nargs=argparse.REMAINDER, metavar="-- CMD ...")
     st = sub.add_parser("strip-text", help="remove the text layer of chosen pages (new file)",
                         description="Write OUT: IN without the text of the chosen pages, so "
-                                    "`gpdf-cli ocr` can redo a poor OCR layer. Images and vector "
-                                    "art are kept; every image stream is compared byte for byte "
-                                    "and nothing is written if one changed.")
+                                    "`gpdf-cli ocr` can redo a poor OCR layer. Images, vector "
+                                    "art and links are kept; every image stream is compared "
+                                    "byte for byte and nothing is written if one changed. A "
+                                    "page that draws no image is never stripped (its text is "
+                                    "the printed text): it is listed and left as it is.")
     st.add_argument("input", metavar="IN", type=Path, help="the PDF")
     st.add_argument("-o", "--out", metavar="OUT", type=Path, required=True,
                     help="the new PDF (never the source)")
@@ -903,6 +905,9 @@ def _finish_main(args) -> int:
             res = finish.strip_text(args.input, args.out, args.pages, force=args.force)
             print(f"wrote {res['output']}: text removed from {len(res['pages'])} page(s): "
                   f"p. {_pages(res['pages'])}")
+            if res["skipped_no_image"]:
+                print(f"kept the text of p. {_pages(res['skipped_no_image'])}: no image on "
+                      "the page, so the text is what is printed")
             return EXIT_OK
         if args.command == "set-metadata":
             fields = {k: getattr(args, k) for k in finish.META_FIELDS}

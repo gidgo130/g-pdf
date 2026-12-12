@@ -77,6 +77,19 @@ def test_strip_text_only_the_chosen_pages(scans, tmp_path):
     assert n[0] > 0 and n[1:3] == [0, 0]
 
 
+def test_strip_text_never_blanks_a_page_without_an_image(tmp_path):
+    src, out = tmp_path / "mixed.pdf", tmp_path / "out.pdf"
+    doc = pymupdf.open()
+    scan_page(doc)
+    doc.new_page(width=300, height=400).insert_text((30, 60), "Born-digital printed text")
+    doc.save(src, deflate=True)
+    res = finish.strip_text(src, out, "with-text")
+    assert res["pages"] == [1] and res["skipped_no_image"] == [2]
+    assert words(out) == [0, 3]
+    with pytest.raises(finish.FinishError, match="no page to strip"):
+        finish.strip_text(src, tmp_path / "o2.pdf", "2")
+
+
 def test_strip_text_keeps_links(tmp_path):
     src, out = tmp_path / "links.pdf", tmp_path / "out.pdf"
     doc = pymupdf.open()
@@ -149,7 +162,8 @@ def test_set_metadata_clear_dates(scans, tmp_path):
         d.set_metadata({"creationDate": "D:20200101000000", "modDate": "D:20210101000000"})
         d.save(tmp_path / "in.pdf", deflate=True)
     out = tmp_path / "out.pdf"
-    assert finish.set_metadata(tmp_path / "in.pdf", out, {}, clear_dates=True)["changed"] == ["dates"]
+    res = finish.set_metadata(tmp_path / "in.pdf", out, {}, clear_dates=True)
+    assert res["changed"] == ["dates"]
     with pymupdf.open(out) as d:
         assert d.metadata["creationDate"] == "" and d.metadata["modDate"] == ""
 

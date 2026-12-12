@@ -79,8 +79,8 @@ def _annots_array(doc, page) -> str | None:
 
 def strip_page_text(doc, index) -> None:
     """Remove every text object of page ``index``; images, vector art and annotations
-    (links included: the same objects) are kept. Redacted in the unrotated frame, past the page edges (OCR words can sit just
-    outside them)."""
+    (links included: the same objects) are kept. Redacted in the unrotated frame,
+    past the page edges (OCR words can sit just outside them)."""
     page = doc[index]
     annots = _annots_array(doc, page)      # the redaction drops links from it: set it back
     rot = page.rotation
@@ -110,7 +110,9 @@ def strip_pages(doc, indices) -> None:
 
 def strip_text(src, out, pages=WITH_TEXT, force=False) -> dict:
     """Write ``out``: ``src`` without the text layer of ``pages`` (so `gpdf-cli ocr` can
-    redo a poor OCR layer). Returns {"pages": [1-based], "output": str}."""
+    redo a poor OCR layer). Only pages that draw an image are stripped: on a page without
+    one the text is the printed text, so it is skipped and listed. Returns {"pages":
+    [1-based, stripped], "skipped_no_image": [1-based], "output": str}."""
     src, out = Path(src), Path(out)
     check_output(src, out, force)
     doc = open_pdf(src)
@@ -119,11 +121,17 @@ def strip_text(src, out, pages=WITH_TEXT, force=False) -> dict:
         if not indices:
             raise FinishError("no page to strip (no page has text)" if pages == WITH_TEXT
                               else "no page selected")
+        no_image = [i for i in indices if not doc[i].get_images()]
+        indices = [i for i in indices if i not in no_image]
+        if not indices:
+            raise FinishError(f"no page to strip: p. {', '.join(str(i + 1) for i in no_image)} "
+                              "draw no image, so their text is the printed text")
         strip_pages(doc, indices)
         save(doc, out)
     finally:
         doc.close()
-    return {"pages": [i + 1 for i in indices], "output": str(out)}
+    return {"pages": [i + 1 for i in indices], "skipped_no_image": [i + 1 for i in no_image],
+            "output": str(out)}
 
 
 def decoded_images(doc) -> list[list[str]]:
