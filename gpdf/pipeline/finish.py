@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Finishing steps for a book PDF (gpdf-cli strip-text, set-metadata, toc-bookmarks).
+"""Finishing steps for a book PDF (gpdf-cli strip-text, set-metadata, toc-bookmarks,
+fix-sideways).
 
 Every step writes a new file, never the source: through ``ocr.save`` (a temporary file in
 the output's folder, reopened and checked, then renamed). Steps that must not touch the
@@ -11,6 +12,7 @@ its raw bytes then differ from the source's.)
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import unicodedata
 from pathlib import Path
@@ -279,6 +281,71 @@ def toc_bookmarks(src, spec, out=None, min_match=0.6, force=False) -> dict:
                                   if e["file"] and not e["page"].startswith("f")})}
         if out is not None and not unplaced:
             doc.set_toc([[e["level"], e["title"], e["file"]] for e in placed])
+            save_checked(doc, src, out)
+            res["written"], res["output"] = True, str(out)
+    finally:
+        doc.close()
+    return res
+
+
+# --- fix-sideways ----------------------------------------------------------------------
+
+TURNS = (90, 180, 270)
+
+
+def _trial(data, indices, turn, tess, langs, jobs):
+    """Tesseract's reading of ``indices`` of a copy of the file, text stripped, turned by
+    ``turn`` degrees (0 = as it is): {index: PageOcr}."""
+    from gpdf.pipeline import ocr
+
+    with pymupdf.open("pdf", data) as doc:
+        strip_pages(doc, indices)
+        for i in indices:
+            doc[i].set_rotation((doc[i].rotation + turn) % 360)
+        return dict(zip(indices, ocr.ocr_pages(doc, indices, tess, langs, jobs)))
+
+
+def fix_sideways(src, out, pages, langs, turn=90, tess=None, jobs=None, force=False) -> dict:
+    """Turn sideways scanned pages upright (/Rotate + ``turn``, lossless) and give them a new
+    OCR layer. Each page of ``pages`` is read by Tesseract as it is and turned, both without
+    its old text; only a page whose turned reading has the higher mean confidence is turned
+    in ``out`` (its old text layer replaced). The rest are left exactly as they were. Nothing
+    is written when no page improves. Scanned pages only: a page without an image is not
+    read, so it is never turned."""
+    from gpdf.pipeline import ocr, tesseract
+
+    if turn not in TURNS:
+        raise FinishError(f"--turn must be one of {', '.join(map(str, TURNS))}")
+    src, out = Path(src), Path(out)
+    check_output(src, out, force)
+    doc = open_pdf(src)
+    try:
+        indices = parse_pages(pages, len(doc))
+        tess = tess or tesseract.prepare(langs)
+        jobs = max(1, jobs or (os.cpu_count() or 2) - 1)
+        data = src.read_bytes()
+        before = _trial(data, indices, 0, tess, langs, jobs)
+        after = _trial(data, indices, turn, tess, langs, jobs)
+        rows, better = [], []
+        for i in indices:
+            b, a = before[i], after[i]
+            up = (a.status == ocr.OCR and a.mean_conf is not None
+                  and (b.mean_conf is None or a.mean_conf > b.mean_conf))
+            rows.append({"page": i + 1, "as_is": {"status": b.status, "mean_conf": b.mean_conf},
+                         "turned": {"status": a.status, "mean_conf": a.mean_conf},
+                         "turn": up})
+            if up:
+                better.append(i)
+        res = {"turn": turn, "pages": rows, "turned": [i + 1 for i in better],
+               "written": False}
+        if better:
+            strip_pages(doc, better)
+            for i in better:
+                doc[i].set_rotation((doc[i].rotation + turn) % 360)
+            final = ocr.ocr_pages(doc, better, tess, langs, jobs)
+            failed = [r.page for r in final if r.status != ocr.OCR]
+            if failed:
+                raise FinishError(f"OCR failed on turned page(s) {failed}: nothing written")
             save_checked(doc, src, out)
             res["written"], res["output"] = True, str(out)
     finally:

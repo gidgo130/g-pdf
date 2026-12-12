@@ -59,6 +59,9 @@
     gpdf-cli toc-bookmarks IN --spec FILE [-o OUT] [--report FILE]
                                                     # bookmarks from a printed contents,
                                                     # each checked against its page
+    gpdf-cli fix-sideways IN -o OUT --pages RANGE --lang L [--turn 90|180|270]
+                                                    # turn sideways scans upright where
+                                                    # Tesseract reads them better; new OCR
     gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S]
                         [--wait-engines MIN] -- CMD ...
                                                     # run a long step, stop it when its log
@@ -724,6 +727,29 @@ def build_parser() -> argparse.ArgumentParser:
     tb.add_argument("--min-match", type=float, default=0.6, metavar="X",
                     help="an entry is weak below this share of its title's words (default 0.6)")
     tb.add_argument("--force", action="store_true", help="replace an existing OUT")
+    fs = sub.add_parser("fix-sideways", help="turn sideways scanned pages upright and re-OCR them",
+                        description="For each chosen page, Tesseract reads the page as it is and "
+                                    "turned by --turn degrees, both without the old text layer. "
+                                    "Only a page whose turned reading has the higher mean "
+                                    "confidence is turned in OUT (/Rotate, lossless; images "
+                                    "untouched) and gets a new OCR layer; the rest are left as "
+                                    "they were. Nothing is written when no page improves (exit "
+                                    "code 2). Scanned pages only: a page without an image is "
+                                    "never turned.")
+    fs.add_argument("input", metavar="IN", type=Path, help="the PDF")
+    fs.add_argument("-o", "--out", metavar="OUT", type=Path, required=True,
+                    help="the new PDF (never the source)")
+    fs.add_argument("--pages", metavar="RANGE", required=True,
+                    help="the sideways pages (1-based), e.g. 32,162-164")
+    fs.add_argument("--lang", metavar="LANGS", required=True,
+                    help="Tesseract languages, e.g. eng or spa+eng")
+    fs.add_argument("--turn", type=int, default=90, choices=(90, 180, 270),
+                    help="degrees clockwise (default 90)")
+    fs.add_argument("--jobs", metavar="N", type=int,
+                    help="Tesseract processes in parallel (default: CPU count - 1)")
+    fs.add_argument("--report", metavar="FILE", type=Path,
+                    help="write each page's confidences and the decision to this JSON file")
+    fs.add_argument("--force", action="store_true", help="replace an existing OUT")
     return p
 
 
@@ -861,12 +887,12 @@ def main(argv: list[str] | None = None) -> int:
     return EXIT_ERROR
 
 
-FINISH_COMMANDS = ("strip-text", "set-metadata", "toc-bookmarks")
+FINISH_COMMANDS = ("strip-text", "set-metadata", "toc-bookmarks", "fix-sideways")
 
 
 def _finish_main(args) -> int:
     try:
-        from gpdf.pipeline import finish, ocr
+        from gpdf.pipeline import finish, ocr, tesseract
     except ModuleNotFoundError as e:
         if e.name in ("numpy", "PIL"):
             print(f"gpdf-cli: {PREP_HINT}", file=sys.stderr)
@@ -889,11 +915,37 @@ def _finish_main(args) -> int:
             return EXIT_OK
         if args.command == "toc-bookmarks":
             return _toc_bookmarks(args, finish)
-    except (ocr.OcrError, OSError) as e:
+        if args.command == "fix-sideways":
+            return _fix_sideways(args, finish)
+    except (ocr.OcrError, tesseract.TesseractError, OSError) as e:
         print(f"gpdf-cli: error: {e}", file=sys.stderr)
     except Exception as e:  # noqa: BLE001 - one line for the user, not a traceback
         print(f"gpdf-cli: unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
     return EXIT_ERROR
+
+
+def _fix_sideways(args, finish) -> int:
+    if args.jobs is not None and args.jobs < 1:
+        raise finish.FinishError("--jobs must be at least 1")
+    res = finish.fix_sideways(args.input, args.out, args.pages, args.lang, args.turn,
+                              jobs=args.jobs, force=args.force)
+
+    def conf(r):
+        return f"{r['mean_conf']:.0f}" if r["mean_conf"] is not None else r["status"]
+
+    for r in res["pages"]:
+        print(f"  p. {r['page']:>4}  as is {conf(r['as_is']):>8}  turned {conf(r['turned']):>8}"
+              f"  -> {'turned' if r['turn'] else 'left as it was'}")
+    if args.report:
+        import json
+
+        args.report.write_text(json.dumps(res, indent=1, ensure_ascii=False) + "\n",
+                               encoding="utf-8")
+    if not res["written"]:
+        print("no page reads better turned: nothing written")
+        return EXIT_UNREVIEWED
+    print(f"wrote {res['output']}: turned p. {_pages(res['turned'])}")
+    return EXIT_OK
 
 
 def _toc_bookmarks(args, finish) -> int:
