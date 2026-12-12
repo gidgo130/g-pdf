@@ -179,10 +179,31 @@ def test_unsupported_images_are_refused_with_reasons():
         assert any(needle in w for w in why), (needle, why)
 
 
-@pytest.mark.parametrize("key, value", [("Decode", "[1 0]"), ("ImageMask", "true")])
+def test_inverted_one_bit_image_is_cut_as_stored_and_shows_the_same():
+    """A 1-bit scan with Decode [1 0] (I.R.I.S. writes these) is cut without resampling:
+    PyMuPDF applies the Decode array when it reads the pixels, and the halves are written
+    with the default Decode, so they show what the source showed."""
+    doc = pymupdf.open()
+    a = marked()
+    page, x = g4_page(doc, a)
+    doc.xref_set_key(x, "Decode", "[1 0]")
+    src, why = images.examine(page)
+    assert why == [] and src.kind == images.G4 and not src.flatten
+    up = images.upright_pixels(page, src)
+    assert np.array_equal(up.pixels >= 128, a)          # displayed inverted: black is white
+    left, right, _ = images.split_halves(page, src, (0.5, 0.5))
+    out = pymupdf.open()
+    for half in (left, right):
+        images.write_half(out.new_page(width=half.width, height=half.height), half, src)
+    shown = [np.frombuffer((p := pg.get_pixmap(dpi=200, colorspace=pymupdf.csGRAY)).samples,
+                           np.uint8).reshape(p.height, p.stride)[:, : p.width] for pg in out]
+    assert np.array_equal(np.hstack(shown) >= 128, a)
+
+
+@pytest.mark.parametrize("key, value", [("ImageMask", "true")])
 def test_one_bit_image_refused_as_is_is_flattened(key, value):
-    """An inverted (Decode [1 0]) or stencil (/ImageMask) 1-bit scan cannot be cut as
-    stored, but the page renders colourless: it is flattened, as shown on screen."""
+    """A stencil (/ImageMask) 1-bit scan cannot be cut as stored, but the page renders
+    colourless: it is flattened, as shown on screen."""
     doc = pymupdf.open()
     page, x = g4_page(doc, marked())
     doc.xref_set_key(x, key, value)

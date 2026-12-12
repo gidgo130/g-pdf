@@ -249,7 +249,10 @@ def _examine_one(page, info) -> tuple[SourceImage | None, list[str]]:
     if n is None or (bpc == 1 and n != 1):
         reasons.append(f"cannot split: colour space {cs} not supported")
     dt, dv = _resolve(doc, x, "Decode")
-    if dt != "null" and not _trivial_decode(dv, n or 1):
+    # Pixmap applies Decode, and halves are written with the default one, so an inverted
+    # 1-bit scan is cut as stored (I.R.I.S. writes these)
+    inverted_bits = bpc == 1 and dv.strip("[] ").split() in (["1", "0"], ["1.0", "0.0"])
+    if dt != "null" and not _trivial_decode(dv, n or 1) and not inverted_bits:
         reasons.append(f"cannot split: non-trivial Decode array {dv}")
     if reasons:
         return None, reasons
