@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Finishing steps for a book PDF (gpdf-cli strip-text).
+"""Finishing steps for a book PDF (gpdf-cli strip-text, set-metadata).
 
 Every step writes a new file, never the source: through ``ocr.save`` (a temporary file in
 the output's folder, reopened and checked, then renamed). Steps that must not touch the
@@ -19,6 +19,7 @@ from gpdf.pipeline.ocr import OcrError, parse_pages, save
 from gpdf.pipeline.split import same_file
 
 WITH_TEXT, ALL = "with-text", "all"
+META_FIELDS = ("title", "author", "subject", "keywords", "creator", "producer")
 
 
 class FinishError(OcrError):
@@ -107,3 +108,59 @@ def strip_text(src, out, pages=WITH_TEXT, force=False) -> dict:
     finally:
         doc.close()
     return {"pages": [i + 1 for i in indices], "output": str(out)}
+
+
+def decoded_images(doc) -> list[list[str]]:
+    """Per page, sha256 of every decoded image stream (equal across a lossless re-save)."""
+    return [[hashlib.sha256(doc.xref_stream(x) or b"").hexdigest()
+             for x, *_ in p.get_images(full=True)] for p in doc]
+
+
+def check_same_images(src_doc, out) -> None:
+    """Raise unless ``out`` has the source's page count and the same decoded images."""
+    with pymupdf.open(out) as new:
+        if len(new) != len(src_doc):
+            raise FinishError(f"the written file has {len(new)} pages, expected {len(src_doc)}")
+        if decoded_images(new) != decoded_images(src_doc):
+            raise FinishError("an image changed in the written file")
+
+
+def save_checked(doc, src, out) -> None:
+    """Save ``doc`` to ``out`` and check its images against the source file ``src``.
+    A failed check removes ``out``."""
+    save(doc, out)
+    with pymupdf.open(src) as ref:
+        try:
+            check_same_images(ref, out)
+        except FinishError:
+            Path(out).unlink(missing_ok=True)
+            raise
+
+
+def set_metadata(src, out, fields, clear_dates=False, force=False) -> dict:
+    """Write ``out``: ``src`` with the document-info ``fields`` given (title, author, subject,
+    keywords, creator, producer; None = keep) and, with ``clear_dates``, no creation or
+    modification date. XMP metadata is not changed;
+    the result says whether the file has any."""
+    src, out = Path(src), Path(out)
+    bad = sorted(set(fields) - set(META_FIELDS))
+    if bad:
+        raise FinishError(f"unknown metadata field(s): {', '.join(bad)}")
+    change = {k: v for k, v in fields.items() if v is not None}
+    if not change and not clear_dates:
+        raise FinishError("nothing to change (give a field or --clear-dates)")
+    check_output(src, out, force)
+    doc = open_pdf(src)
+    try:
+        meta = {k: v for k, v in (doc.metadata or {}).items()
+                if k in META_FIELDS + ("creationDate", "modDate")}
+        meta.update(change)
+        if clear_dates:
+            meta.update(creationDate="", modDate="")
+        doc.set_metadata(meta)
+        xmp = bool(doc.get_xml_metadata().strip())
+        save_checked(doc, src, out)
+    finally:
+        doc.close()
+    return {"metadata": meta, "changed": sorted(change) + (["dates"] if clear_dates else []),
+            "xmp": xmp, "output": str(out)}

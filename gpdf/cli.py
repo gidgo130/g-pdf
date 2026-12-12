@@ -54,6 +54,8 @@
     gpdf-cli strip-text IN -o OUT --pages RANGE|all|with-text
                                                     # remove the text layer of those pages
                                                     # (images byte-identical), for re-OCR
+    gpdf-cli set-metadata IN -o OUT [--title T] [--author A] [--subject S] [--keywords K]
+                        [--clear-dates]             # document info; pages untouched
     gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S]
                         [--wait-engines MIN] -- CMD ...
                                                     # run a long step, stop it when its log
@@ -681,6 +683,21 @@ def build_parser() -> argparse.ArgumentParser:
                     help="1-based pages, e.g. 6-8,44; 'all'; or 'with-text' (every page "
                          "that has text)")
     st.add_argument("--force", action="store_true", help="replace an existing OUT")
+    sm = sub.add_parser("set-metadata", help="set title, author and other document info (new file)",
+                        description="Write OUT: IN with the document-info fields given; the "
+                                    "others are kept. Lossless: the pages are not touched and "
+                                    "every image is checked after the save. XMP metadata is left "
+                                    "as it is (a note says when the file has some).")
+    sm.add_argument("input", metavar="IN", type=Path, help="the PDF")
+    sm.add_argument("-o", "--out", metavar="OUT", type=Path, required=True,
+                    help="the new PDF (never the source)")
+    for name in ("title", "author", "subject", "keywords", "creator", "producer"):
+        sm.add_argument(f"--{name}", metavar="TEXT",
+                        help="several authors: one string, e.g. 'A. Smith; B. Jones'"
+                        if name == "author" else None)
+    sm.add_argument("--clear-dates", action="store_true",
+                    help="remove the creation and modification dates")
+    sm.add_argument("--force", action="store_true", help="replace an existing OUT")
     return p
 
 
@@ -818,7 +835,7 @@ def main(argv: list[str] | None = None) -> int:
     return EXIT_ERROR
 
 
-FINISH_COMMANDS = ("strip-text",)
+FINISH_COMMANDS = ("strip-text", "set-metadata")
 
 
 def _finish_main(args) -> int:
@@ -834,6 +851,15 @@ def _finish_main(args) -> int:
             res = finish.strip_text(args.input, args.out, args.pages, force=args.force)
             print(f"wrote {res['output']}: text removed from {len(res['pages'])} page(s): "
                   f"p. {_pages(res['pages'])}")
+            return EXIT_OK
+        if args.command == "set-metadata":
+            fields = {k: getattr(args, k) for k in finish.META_FIELDS}
+            res = finish.set_metadata(args.input, args.out, fields, args.clear_dates,
+                                      force=args.force)
+            print(f"wrote {res['output']}: set {', '.join(res['changed'])}")
+            if res["xmp"]:
+                print("note: the file also has XMP metadata, which was not changed; some "
+                      "readers show that instead")
             return EXIT_OK
     except (ocr.OcrError, OSError) as e:
         print(f"gpdf-cli: error: {e}", file=sys.stderr)

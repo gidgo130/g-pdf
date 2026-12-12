@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""gpdf-cli finishing steps: strip-text."""
+"""gpdf-cli finishing steps: strip-text, set-metadata."""
 
 import hashlib
 import io
@@ -104,3 +104,61 @@ def test_cli_strip_text(scans, tmp_path, capsys):
     assert words(out)[0] == 0
     assert cli.main(["strip-text", str(scans), "-o", str(out), "--pages", "1"]) == 1
     assert "already exists" in capsys.readouterr().err
+
+
+def test_set_metadata_changes_only_the_given_fields(scans, tmp_path):
+    with pymupdf.open(scans) as d:
+        d.set_metadata({"title": "Old", "author": "Someone", "subject": "Kept"})
+        d.save(tmp_path / "in.pdf", deflate=True)
+    src, out = tmp_path / "in.pdf", tmp_path / "out.pdf"
+    before = sha(src)
+    res = finish.set_metadata(src, out, {"title": "Factory Physics", "author": "A; B"})
+    assert sha(src) == before
+    assert res["changed"] == ["author", "title"] and not res["xmp"]
+    with pymupdf.open(out) as d, pymupdf.open(src) as a:
+        m = d.metadata
+        assert (m["title"], m["author"], m["subject"]) == ("Factory Physics", "A; B", "Kept")
+        assert finish.decoded_images(d) == finish.decoded_images(a)
+        assert [p.get_text() for p in d] == [p.get_text() for p in a]
+
+
+def test_set_metadata_clear_dates(scans, tmp_path):
+    with pymupdf.open(scans) as d:
+        d.set_metadata({"creationDate": "D:20200101000000", "modDate": "D:20210101000000"})
+        d.save(tmp_path / "in.pdf", deflate=True)
+    out = tmp_path / "out.pdf"
+    assert finish.set_metadata(tmp_path / "in.pdf", out, {}, clear_dates=True)["changed"] == ["dates"]
+    with pymupdf.open(out) as d:
+        assert d.metadata["creationDate"] == "" and d.metadata["modDate"] == ""
+
+
+def test_set_metadata_refusals(scans, tmp_path):
+    out = tmp_path / "out.pdf"
+    with pytest.raises(finish.FinishError, match="nothing to change"):
+        finish.set_metadata(scans, out, {"title": None})
+    with pytest.raises(finish.FinishError, match="unknown"):
+        finish.set_metadata(scans, out, {"isbn": "1"})
+    with pytest.raises(finish.FinishError, match="source file"):
+        finish.set_metadata(scans, scans, {"title": "T"})
+    assert not out.exists()
+
+
+def test_save_checked_removes_output_when_an_image_changed(scans, tmp_path):
+    out = tmp_path / "out.pdf"
+    doc = pymupdf.open(scans)
+    xref = doc[0].get_images(full=True)[0][0]
+    doc[0].replace_image(xref, stream=png(shade=200))
+    with pytest.raises(finish.FinishError, match="image changed"):
+        finish.save_checked(doc, scans, out)
+    assert not out.exists()
+
+
+def test_cli_set_metadata(scans, tmp_path, capsys):
+    out = tmp_path / "out.pdf"
+    assert cli.main(["set-metadata", str(scans), "-o", str(out), "--title", "T",
+                     "--author", "A. Smith; B. Jones", "--clear-dates"]) == 0
+    assert "set author, title, dates" in capsys.readouterr().out
+    with pymupdf.open(out) as d:
+        assert d.metadata["author"] == "A. Smith; B. Jones"
+    assert cli.main(["set-metadata", str(scans), "-o", str(tmp_path / "x.pdf")]) == 1
+    assert "nothing to change" in capsys.readouterr().err
