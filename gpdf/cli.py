@@ -57,12 +57,16 @@
                                                     # and cache stop growing (exit code 3)
                                                     # score a transcription against a reference
                                                     # (score.json, REPORT.md; numbers on screen)
+    gpdf-cli md-assemble EXPORT --pdf FINAL.pdf --book BOOK.json -o OUTDIR [--report FILE]
+                                                    # the book as Markdown: chapter files +
+                                                    # whole book, inventions removed, left-out
+                                                    # text restored from the text layer
 
 Exit codes: 0 ok; 2 finished, but flagged pages were left whole because they were not
 reviewed (or spreads could not be split), OCR failed on some pages, the survey could
 not read a file or run a trial page, apply or export refused a file, structure could
-not read a working file (not found, or changed since the export), or handoff skipped an
-entry; 1 error (for backup, also a copy that does not match its source).
+not read a working file (not found, or changed since the export), handoff skipped an
+entry, or md-assemble found pages the export lacks or other Markdown files in its folder; 1 error (for backup, also a copy that does not match its source).
 
 With GPDF_BACKUP_DIR set, the commands that read your decisions (split --decisions or
 --sheet-only, survey, apply, export, structure, handoff) first back up private/book-prep
@@ -666,6 +670,30 @@ def build_parser() -> argparse.ArgumentParser:
                          "(math-export, MinerU, Marker/Surya) runs on this machine; if one still "
                          "runs, start nothing and exit 3 (one GPU engine at a time)")
     mw.add_argument("cmd", nargs=argparse.REMAINDER, metavar="-- CMD ...")
+    ma = sub.add_parser("md-assemble", help="a book as Markdown files from a math-export folder",
+                        description="Turn a math-export folder into the book's Markdown: one "
+                                    "file per chapter (from the PDF's bookmarks) plus the whole "
+                                    "book, with flagged engine inventions and running heads "
+                                    "removed and text the engine left out restored from the "
+                                    "PDF's text layer (when Tesseract also reads it on the "
+                                    "page). The book file (JSON) gives the front-matter fields "
+                                    "and the book's rules. Writes into an empty folder; every "
+                                    "change is listed in the report.")
+    ma.add_argument("export", metavar="EXPORT", type=Path, help="the math-export folder")
+    ma.add_argument("--pdf", required=True, type=Path, metavar="FILE",
+                    help="the final PDF the export was made from (bookmarks, text layer)")
+    ma.add_argument("--book", required=True, type=Path, metavar="FILE",
+                    help="the book file (JSON): title, authors, ... and the book's rules")
+    ma.add_argument("-o", "--out", required=True, type=Path, metavar="OUTDIR",
+                    help="the folder for the Markdown files (must be empty, unless --force)")
+    ma.add_argument("--name", metavar="NAME",
+                    help="the whole book's file name, NAME.md (default: the folder's name)")
+    ma.add_argument("--report", type=Path, metavar="FILE",
+                    help="write the full report (every change, per page) to this JSON file")
+    ma.add_argument("--tesseract", metavar="PATH", help="the Tesseract executable")
+    ma.add_argument("--force", action="store_true",
+                    help="write into a folder that is not empty: replace the files this run "
+                         "writes, keep (and list) the others")
     return p
 
 
@@ -779,6 +807,8 @@ def main(argv: list[str] | None = None) -> int:
         return _math_watch_main(args, parser)
     if args.command == "math-crosscheck":
         return _math_crosscheck_main(args)
+    if args.command == "md-assemble":
+        return _md_assemble_main(args)
     if args.sheet_only:
         for flag, on in (("--dry-run", args.dry_run), ("--no-sheet", args.no_sheet),
                          ("--report", args.report), ("--accept-flagged", args.accept_flagged)):
@@ -1361,6 +1391,31 @@ def _math_invention_check_main(args) -> int:
     print(invention.report(res["summary"]))
     print(("dry run: no flags written; " if args.dry_run else "") + f"report in {res['report']}")
     return EXIT_OK
+
+
+def _md_assemble_main(args) -> int:
+    import json
+
+    from gpdf.pipeline import tesseract
+    from gpdf.pipeline.mdbook import assemble, extras
+
+    try:
+        book = assemble.load_book(args.book)
+        seen = None
+        if not book.get("layer_trusted"):
+            lang = book.get("ocr_lang") or extras.tess_lang(book["language"])
+            seen = extras.ImageText(tesseract.prepare(lang, args.tesseract), lang)
+        res = assemble.assemble(args.export, args.pdf, book, args.out, args.name, seen,
+                                args.force)
+        if args.report:
+            args.report.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n",
+                                   encoding="utf-8")
+    except (assemble.MdBookError, tesseract.TesseractError, OSError, ValueError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(assemble.summary(res))
+    print(f"written to {args.out}" + (f"; report in {args.report}" if args.report else ""))
+    return EXIT_UNREVIEWED if res["missing"] or res["other_files"] else EXIT_OK
 
 
 def _math_score_main(args) -> int:
