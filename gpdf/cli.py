@@ -61,12 +61,16 @@
                                                     # the book as Markdown: chapter files +
                                                     # whole book, inventions removed, left-out
                                                     # text restored from the text layer
+    gpdf-cli md-check-formulas BOOK.md --pdf FINAL.pdf [--ocr-lang L] [--report FILE]
+                                                    # numbers in the formulas not on the page
 
 Exit codes: 0 ok; 2 finished, but flagged pages were left whole because they were not
 reviewed (or spreads could not be split), OCR failed on some pages, the survey could
 not read a file or run a trial page, apply or export refused a file, structure could
 not read a working file (not found, or changed since the export), handoff skipped an
-entry, or md-assemble found pages the export lacks or other Markdown files in its folder; 1 error (for backup, also a copy that does not match its source).
+entry, md-assemble found pages the export lacks or other Markdown files in its folder, or
+md-check-formulas found numbers not on their page; 1 error (for backup, also a copy
+that does not match its source).
 
 With GPDF_BACKUP_DIR set, the commands that read your decisions (split --decisions or
 --sheet-only, survey, apply, export, structure, handoff) first back up private/book-prep
@@ -697,6 +701,24 @@ def build_parser() -> argparse.ArgumentParser:
     ma.add_argument("--force", action="store_true",
                     help="write into a folder that is not empty: replace the files this run "
                          "writes, keep (and list) the others")
+    mn = sub.add_parser("md-check-formulas", help="numbers in a book's formulas against the PDF",
+                        description="Check every number of two or more digits inside the math "
+                                    "of a book's Markdown (the whole-book file md-assemble "
+                                    "writes) against the PDF page's text layer, then Tesseract's "
+                                    "reading of the page. Numbers found in neither are listed "
+                                    "for a look at the page image. Reads only; writes the "
+                                    "report if asked.")
+    mn.add_argument("markdown", metavar="BOOK.md", type=Path,
+                    help="the book's Markdown with md-assemble's page markers")
+    mn.add_argument("--pdf", required=True, type=Path, metavar="FILE",
+                    help="the PDF the Markdown was made from")
+    mn.add_argument("--ocr-lang", default="eng", metavar="L",
+                    help="Tesseract language(s), e.g. eng or spa (default eng)")
+    mn.add_argument("--tesseract", metavar="PATH", help="the Tesseract executable")
+    mn.add_argument("--no-ocr", action="store_true",
+                    help="text layer only: a number the layer lacks is a suspect")
+    mn.add_argument("--report", type=Path, metavar="FILE",
+                    help="write the suspects (page, numbers) to this JSON file")
     return p
 
 
@@ -812,6 +834,8 @@ def main(argv: list[str] | None = None) -> int:
         return _math_crosscheck_main(args)
     if args.command == "md-assemble":
         return _md_assemble_main(args)
+    if args.command == "md-check-formulas":
+        return _md_check_formulas_main(args)
     if args.sheet_only:
         for flag, on in (("--dry-run", args.dry_run), ("--no-sheet", args.no_sheet),
                          ("--report", args.report), ("--accept-flagged", args.accept_flagged)):
@@ -1420,6 +1444,37 @@ def _md_assemble_main(args) -> int:
     print(assemble.summary(res))
     print(f"written to {args.out}" + (f"; report in {args.report}" if args.report else ""))
     return EXIT_UNREVIEWED if res["missing"] or res["other_files"] else EXIT_OK
+
+
+def _md_check_formulas_main(args) -> int:
+    import json
+
+    import pymupdf
+
+    from gpdf.pipeline import tesseract
+    from gpdf.pipeline.mdbook import extras, formulas
+
+    try:
+        md = args.markdown.read_text(encoding="utf-8")
+        if not args.pdf.is_file():
+            raise OSError(f"{args.pdf} not found")
+        read_text = None
+        if not args.no_ocr:
+            read_text = extras.ImageText(tesseract.prepare(args.ocr_lang, args.tesseract),
+                                         args.ocr_lang).text
+        with pymupdf.open(args.pdf) as doc:
+            res = formulas.check(md, doc, read_text)
+        if args.report:
+            args.report.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n",
+                                   encoding="utf-8")
+    except (tesseract.TesseractError, OSError, ValueError, RuntimeError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(f"{res['numbers_checked']} numbers in formulas, {res['suspect_numbers']} not on the "
+          f"page ({len(res['suspect_pages'])} pages)")
+    for s in res["suspect_pages"]:
+        print(f"  p. {s['page']}: {', '.join(s['numbers'])}")
+    return EXIT_UNREVIEWED if res["suspect_numbers"] else EXIT_OK
 
 
 def _math_score_main(args) -> int:
