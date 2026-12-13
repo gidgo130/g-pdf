@@ -566,6 +566,44 @@ inline item names its spans, `"spans": [{"latex_primary": "...", "occurrence": n
 (`occurrence` when the span repeats on the page), so each flag is tied to its span;
 `math-decide KEY flag --span LATEX [--occurrence N]` writes it.
 
+### The book as Markdown (md-assemble)
+
+`gpdf-cli md-assemble` turns a finished math-export folder into the book's Markdown:
+one file per chapter (from the final PDF's bookmarks) plus the whole book, each with
+YAML front matter and `<!-- page 37 (printed p. 21) -->` markers. Paragraphs the
+invention check flagged, running heads and the engine's remarks about the image
+are removed; text the engine left out is put back from the PDF's text layer under
+`*[not in the conversion above, restored: page N]*`, but only when Tesseract also
+reads it on the rendered page (a text layer can hold covered, unprinted text).
+`md-check-formulas` then looks up every number in the formulas on its page.
+
+```powershell
+gpdf-cli md-assemble out\book --pdf book.pdf --book book.json -o md\book [--figures figs.json] [--report report.json]
+gpdf-cli md-check-formulas md\book\book.md --pdf book.pdf [--ocr-lang eng] [--report suspects.json]
+```
+
+The book file gives the front matter and the book's rules; only `title` and
+`language` are required:
+
+```json
+{"title": "A Handbook of Bread", "authors": ["A. Baker"], "edition": "2nd",
+ "year": 2001, "publisher": "Crumb Press", "language": "en", "source_file": "bread.pdf",
+ "chapter_level": 1,
+ "running_heads": "^(A Handbook of Bread|Chapter \\d+ / .+)$",
+ "fixes": {"drop": [{"page": 16, "start": "Theorem 1.2", "reason": "invented by the engine"}]}}
+```
+
+Other rules: `chapter_regex` (chapters by bookmark title instead of level),
+`keep_dropped` (dropped running feet that are content, such as `^Example \d+$`),
+`no_printed_pages`, `layer_trusted` (no Tesseract confirmation), `layer_clean`,
+`layer_from_ocr` (the whole text layer came from a scanner's OCR), `drop_cjk_cyrillic`,
+`pdf_link` and `ocr_lang`. Hand fixes, each with its reason: `blank_pages`, `drop`,
+`keep`, `replace` (page `"*"` for every page) and `no_restore`. The output folder must
+be empty; `--force` replaces only the files the run writes and lists any others.
+Every change is in the report. Exit code 2 means pages the PDF has are missing from
+the export, other Markdown files were found in the folder, or (md-check-formulas)
+some numbers were not found on their page.
+
 ## Keyboard shortcuts
 
 | Action | Shortcut |
