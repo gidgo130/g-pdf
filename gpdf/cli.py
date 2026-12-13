@@ -79,9 +79,10 @@ Exit codes: 0 ok; 2 finished, but flagged pages were left whole because they wer
 reviewed (or spreads could not be split), OCR failed on some pages, the survey could
 not read a file or run a trial page, apply or export refused a file, structure could
 not read a working file (not found, or changed since the export), handoff skipped an
-entry, md-assemble found pages the export lacks or other Markdown files in its folder, or
+entry, toc-bookmarks placed an entry only weakly, fix-sideways found no page to turn,
+md-assemble found pages the export lacks or other Markdown files in its folder, or
 md-check-formulas found numbers not on their page; 1 error (for backup, also a copy
-that does not match its source).
+that does not match its source; for toc-bookmarks, an entry it could not place).
 
 With GPDF_BACKUP_DIR set, the commands that read your decisions (split --decisions or
 --sheet-only, survey, apply, export, structure, handoff) first back up private/book-prep
@@ -786,7 +787,9 @@ def build_parser() -> argparse.ArgumentParser:
     ma.add_argument("--figures", type=Path, metavar="FILE",
                     help="a figure map (JSON, page number -> image files in marker order): "
                          "an image link goes after each figure marker")
-    ma.add_argument("--tesseract", metavar="PATH", help="the Tesseract executable")
+    ma.add_argument("--tesseract", metavar="PATH",
+                    help="the tesseract executable (default: $GPDF_TESSERACT, PATH, then "
+                         r"C:\Program Files\Tesseract-OCR)")
     ma.add_argument("--force", action="store_true",
                     help="write into a folder that is not empty: replace the files this run "
                          "writes, keep (and list) the others")
@@ -803,7 +806,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the PDF the Markdown was made from")
     mn.add_argument("--ocr-lang", default="eng", metavar="L",
                     help="Tesseract language(s), e.g. eng or spa (default eng)")
-    mn.add_argument("--tesseract", metavar="PATH", help="the Tesseract executable")
+    mn.add_argument("--tesseract", metavar="PATH",
+                    help="the tesseract executable (default: $GPDF_TESSERACT, PATH, then "
+                         r"C:\Program Files\Tesseract-OCR)")
     mn.add_argument("--no-ocr", action="store_true",
                     help="text layer only: a number the layer lacks is a suspect")
     mn.add_argument("--report", type=Path, metavar="FILE",
