@@ -87,3 +87,20 @@ def test_cli_fix_sideways(sideways_book, tmp_path, capsys):
 def test_bad_turn_refused(sideways_book, tmp_path):
     with pytest.raises(finish.FinishError, match="--turn"):
         finish.fix_sideways(sideways_book, tmp_path / "o.pdf", "1", LANG, turn=45, tess=TESS)
+
+
+def test_each_page_is_read_twice(sideways_book, tmp_path, monkeypatch):
+    """As it is and turned; the turned reading is the new layer (no third read)."""
+    calls = []
+    real = tesseract.recognize
+
+    def counted(*a, **k):
+        calls.append(a[1])
+        return real(*a, **k)
+    monkeypatch.setattr(tesseract, "recognize", counted)
+    out = tmp_path / "out.pdf"
+    res = finish.fix_sideways(sideways_book, out, "1-2", LANG, tess=TESS, jobs=1)
+    assert res["turned"] == [1] and len(calls) == 4
+    with pymupdf.open(out) as b:
+        assert b[0].rotation == 90 and "the" in b[0].get_text().lower()
+

@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -313,16 +314,23 @@ def toc_bookmarks(src, spec, out=None, min_match=0.6, force=False) -> dict:
 TURNS = (90, 180, 270)
 
 
-def _trial(data, indices, turn, tess, langs, jobs):
+def _trial(data, indices, turn, tess, langs, jobs, layers=None):
     """Tesseract's reading of ``indices`` of a copy of the file, text stripped, turned by
-    ``turn`` degrees (0 = as it is): {index: PageOcr}."""
+    ``turn`` degrees (0 = as it is): {index: PageOcr}. With ``layers`` (a dict), each page's
+    text-only PDF from Tesseract is kept there by index, to lay on the real page later."""
     from gpdf.pipeline import ocr
+
+    def keep(page, textpdf):
+        layers[page.number] = Path(textpdf).read_bytes()
+        return ocr.overlay_page(page, textpdf)
 
     with pymupdf.open("pdf", data) as doc:
         strip_pages(doc, indices)
         for i in indices:
             doc[i].set_rotation((doc[i].rotation + turn) % 360)
-        return dict(zip(indices, ocr.ocr_pages(doc, indices, tess, langs, jobs)))
+        return dict(zip(indices, ocr.ocr_pages(doc, indices, tess, langs, jobs,
+                                               place=ocr.overlay_page if layers is None
+                                               else keep)))
 
 
 def fix_sideways(src, out, pages, langs, turn=90, tess=None, jobs=None, force=False) -> dict:
@@ -331,7 +339,8 @@ def fix_sideways(src, out, pages, langs, turn=90, tess=None, jobs=None, force=Fa
     its old text; only a page whose turned reading has the higher mean confidence is turned
     in ``out`` (its old text layer replaced). The rest are left exactly as they were. Nothing
     is written when no page improves. Scanned pages only: a page without an image is not
-    read, so it is never turned."""
+    read, so it is never turned. Each page is read twice: the turned reading becomes the new
+    layer (the trial copy and ``out`` get the same strip and turn, so the page is the same)."""
     from gpdf.pipeline import ocr, tesseract
 
     if turn not in TURNS:
@@ -345,7 +354,8 @@ def fix_sideways(src, out, pages, langs, turn=90, tess=None, jobs=None, force=Fa
         jobs = max(1, jobs or (os.cpu_count() or 2) - 1)
         data = src.read_bytes()
         before = _trial(data, indices, 0, tess, langs, jobs)
-        after = _trial(data, indices, turn, tess, langs, jobs)
+        layers = {}
+        after = _trial(data, indices, turn, tess, langs, jobs, layers)
         rows, better = [], []
         for i in indices:
             b, a = before[i], after[i]
@@ -362,10 +372,11 @@ def fix_sideways(src, out, pages, langs, turn=90, tess=None, jobs=None, force=Fa
             strip_pages(doc, better)
             for i in better:
                 doc[i].set_rotation((doc[i].rotation + turn) % 360)
-            final = ocr.ocr_pages(doc, better, tess, langs, jobs)
-            failed = [r.page for r in final if r.status != ocr.OCR]
-            if failed:
-                raise FinishError(f"OCR failed on turned page(s) {failed}: nothing written")
+            with tempfile.TemporaryDirectory(prefix="gpdf-sideways-") as tmp:
+                for i in better:
+                    layer = Path(tmp) / f"p{i + 1}.pdf"
+                    layer.write_bytes(layers[i])
+                    ocr.overlay(doc[i], layer)
             save_checked(doc, src, out)
             res["written"], res["output"] = True, str(out)
     finally:

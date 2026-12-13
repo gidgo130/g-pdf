@@ -191,8 +191,9 @@ gpdf-cli set-metadata marked.pdf -o final.pdf --title "Title" --author "A. Smith
   stripped, because its text is the printed text.
 - **`fix-sideways`** reads each page with Tesseract as it is and turned
   (`--turn 90`, `180` or `270`). It turns a page (lossless `/Rotate`) and gives
-  it a new OCR layer only if the turned reading scores higher. Nothing is
-  written when no page improves (exit code 2).
+  it a new OCR layer only if the turned reading scores higher; that reading
+  becomes the layer, so each page is read twice. Nothing is written when no
+  page improves (exit code 2).
 - **`toc-bookmarks`** builds bookmarks from a spec typed from the printed
   contents. Each line is `level|page|title`, where `page` is a printed page
   number or `fN` for file page N. Printed page numbers are found in the pages'
