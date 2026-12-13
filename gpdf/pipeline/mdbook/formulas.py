@@ -40,7 +40,7 @@ def page_numbers(text):
         found.add(n)
         found.add(n.replace(",", ""))
     # a born-digital layer that sets an equation's decimal point as its own glyph writes
-    # 0.8125 as '0 8125' on one line (Montgomery)
+    # 0.8125 as '0 8125' on one line
     for a, b in re.findall(r"(?<![\d.,])(\d+)[ \t]+(\d+)(?![\d.,])", text):
         found.add(f"{a}.{b}")
     return found

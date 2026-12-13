@@ -83,7 +83,8 @@ SPACED = re.compile(r"^[■□▪]?\s*([A-Z]{1,2}(?: [A-Z]{1,2}){2,}) ((?:\d ?(?
 
 
 def unspace(t):
-    """Wiley's letter-spaced caption labels: '■F I G U R E 1 0 . 2 7' -> 'FIGURE 10.27'."""
+    """Letter-spaced caption labels (a publisher's house style):
+    '■F I G U R E 1 0 . 2 7' -> 'FIGURE 10.27'."""
     def fix(m):
         word = m.group(1).replace(" ", "")
         if word not in ("FIGURE", "TABLE", "EXHIBIT", "CHART", "FIGURA", "TABLA"):

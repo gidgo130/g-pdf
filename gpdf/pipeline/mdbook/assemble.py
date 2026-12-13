@@ -281,7 +281,7 @@ LABEL = re.compile(r"^(table|figure|tabla|figura|exhibit)\s+[\dA-Z][\w.\-]*", re
 
 def keep_labels(pages):
     """Table and figure labels the engine took for running heads or feet ('TABLE 13.19' over
-    a table, FMEA's 'Table D2 - DFMEA Occurrence (O)' under one) go back at the top or the foot
+    a table, 'Table D2 - Occurrence (O)' under one) go back at the top or the foot
     of their page, unless the page already has them."""
     for pg in pages.values():
         starts = [squash(re.sub(r"^[\s*#\[>]+", "", ln)) for ln in pg["body"]]
@@ -387,7 +387,7 @@ def join_split_headings(body, joins):
 def number_chapter_heading(text, c, pages, log):
     """'# The DMAIC Process' -> '# 2 The DMAIC Process' when the bookmark reads 'Chapter 2: THE
     DMAIC PROCESS': the engine kept the number on some chapter openers and not on others. A
-    title the engine dropped as a running head on the opener (Montgomery ch. 3, after a part
+    title the engine dropped as a running head on the opener (seen after a part
     opener) is put back as a heading at that page."""
     title = c["title"]
     m = re.match(r"(?:chapter|cap[ií]tulo)\s+(\d+)\s*[:.\-–]?\s*(.+)", title, re.I)
@@ -400,7 +400,7 @@ def number_chapter_heading(text, c, pages, log):
         got = re.sub(r"\W+", " ", h.group(2)).strip().lower() if h else ""
         core = re.sub(r"^(?:chapter |cap[ií]tulo )?\d+ ", "", got)
         if h and re.fullmatch(r"(?:chapter|cap[ií]tulo) \d+", got):
-            return text                          # '# Chapter 5' heads the chapter (APQP)
+            return text                          # '# Chapter 5' heads the chapter
         if h and core == want and core != got:
             return text                          # numbered already ('Chapter 1 Plan and ...')
         if h and got == want:
