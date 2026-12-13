@@ -51,10 +51,13 @@ from gpdf.pipeline.mdbook.extras import banner_check, chunks_found, page_extras,
 
 MARK = re.compile(r'^<!-- page printed="([^"]*)" file="(\d+)" -->\s*$')
 FIG = re.compile(r"^\[Figure( [^\]:]+)?(?:: (.*))?\]\s*$")
-REMARK = re.compile(r"^\s*(the image is too \w+|the (provided )?(image|page|picture) (is (blank|a graphic|a simple|too)|"
-                    r"contains no|does not contain|appears to be (blank|empty))|"
-                    r"the following table (structure )?is empty|(i am|i'm) unable to|i cannot (read|recognize|see)|unable to recognize|no (readable )?text "
-                    r"(content|is visible))", re.I)   # the engine's own remarks, not book text
+REMARK = re.compile(                                # the engine's own remarks, not book text
+    r"^\s*(the image is too \w+|the (provided )?(image|page|picture) "
+    r"(is (blank|a graphic|a simple|too)|"
+    r"contains no|does not contain|appears to be (blank|empty))|"
+    r"the following table (structure )?is empty|(i am|i'm) unable to|"
+    r"i cannot (read|recognize|see)|unable to recognize|no (readable )?text "
+    r"(content|is visible))", re.I)
 HEAD = re.compile(r"^(#{1,6})\s+(.*)$")
 NUM = re.compile(r"^(?:(?:chapter|cap[ií]tulo|part|section)\s+(\d+|[IVX]+)\b"
                  r"|(\d{1,2}(?:\.\d+)*)\.?(?:\s|$)|([A-H](?:[.-]\d+)+)\s)", re.I)
@@ -166,9 +169,11 @@ def read_pages(export) -> dict:
             raise MdBookError(f"{f}: no page marker on the first line")
         fp = int(m.group(2))
         printed = m.group(1)
-        inferred = next((fl.get("value") for fl in flags if fl.get("type") == "label_inferred"), None)
+        inferred = next((fl.get("value") for fl in flags if fl.get("type") == "label_inferred"),
+                        None)
         body = text.split("\n", 1)[1] if "\n" in text else ""
-        pages[fp] = {"printed": printed, "inferred": inferred, "body": body.split("\n"), "flags": flags}
+        pages[fp] = {"printed": printed, "inferred": inferred, "body": body.split("\n"),
+                     "flags": flags}
     if not pages:
         raise MdBookError(f"{folder} holds no page files")
     return pages
@@ -219,7 +224,8 @@ def remove_inventions(book, pages, doc):
             pg["body"], pg["blank"] = [], True
         starts, weak = [], []
         for fl in pg["flags"]:
-            if fl.get("type") != "invention_suspect" or str(fl.get("start", "")).startswith("[Figure"):
+            if (fl.get("type") != "invention_suspect"
+                    or str(fl.get("start", "")).startswith("[Figure")):
                 continue
             rule = fl.get("rule") or []
             share = fl.get("share")
@@ -271,7 +277,8 @@ def keep_dropped(book, pages):
     for pg in pages.values():
         for fl in pg["flags"]:
             t = " ".join(str(fl.get("text", "")).split())
-            if fl.get("type") == "dropped" and fl.get("what") in ("running_head", "running_foot") and rx.match(t):
+            if (fl.get("type") == "dropped" and fl.get("what") in ("running_head", "running_foot")
+                    and rx.match(t)):
                 pg["body"] += ["", t]
                 pg.setdefault("kept", []).append(t)
 
@@ -289,7 +296,10 @@ def keep_labels(pages):
             t = " ".join(str(fl.get("text", "")).split())
             if (fl.get("type") == "dropped" and fl.get("what") in ("running_head", "running_foot")
                     and LABEL.match(t) and not any(x.startswith(squash(t)) for x in starts)):
-                pg["body"] = ["", t, ""] + pg["body"] if fl["what"] == "running_head" else pg["body"] + ["", t]
+                if fl["what"] == "running_head":
+                    pg["body"] = ["", t, ""] + pg["body"]
+                else:
+                    pg["body"] = pg["body"] + ["", t]
                 pg.setdefault("labels", []).append(t)
                 starts.append(squash(t))
 
@@ -430,7 +440,8 @@ def render_page(fp, pg, first_page):
     for ln in join_split_headings(pg["body"], pg.setdefault("joins", [])):
         ln = unspan(ln)
         ln = re.sub(r"<eq>(.*?)</eq>", r"\\(\1\\)", ln)   # math in table cells, as inline LaTeX
-        ln = ln.replace("\\\\$", "\\$")     # engine's '\\$' (shows a backslash) -> '\$', a literal dollar
+        # the engine's '\\$' (shows a backslash) -> '\$', a literal dollar
+        ln = ln.replace("\\\\$", "\\$")
         if REMARK.match(ln):
             pg.setdefault("remarks", []).append(ln.strip())
             continue
@@ -462,7 +473,8 @@ def render_page(fp, pg, first_page):
 
 
 FRONT = re.compile(r"^(cover|half title|title page|copyright( page)?|p[aá]gina legal|(brief )?"
-                   r"(table of )?contents( of bonus cd)?|[íi]ndice|list of (tables|figures)|disclaimer|"
+                   r"(table of )?contents( of bonus cd)?|[íi]ndice|list of (tables|figures)|"
+                   r"disclaimer|"
                    r"inside front cover|figures)$", re.I)
 
 
@@ -505,7 +517,8 @@ def chapters(book, toc, n_pages):
         out.pop(0)                    # furniture before the first chapter: front matter
     merged = []
     for c in sorted(out, key=lambda c: c["start"]):
-        if merged and FRONT.match(c["title"].split("; ")[0]) and FRONT.match(merged[-1]["title"].split("; ")[-1]):
+        if (merged and FRONT.match(c["title"].split("; ")[0])
+                and FRONT.match(merged[-1]["title"].split("; ")[-1])):
             merged[-1]["title"] += "; " + c["title"]      # contents, list of tables, ...: one file
             continue
         if merged and merged[-1]["start"] == c["start"]:
@@ -628,7 +641,8 @@ def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False,
         hidden = []
         ban, blocks, rec = page_extras(doc[fp - 1], "\n".join(pg["body"]), pg["flags"], vocab,
                                        fp in ocr_pages, ctx, seen, hidden,
-                                       book.get("layer_clean", False), book.get("layer_trusted", False))
+                                       book.get("layer_clean", False),
+                                       book.get("layer_trusted", False))
         if hidden:
             pg["hidden"] = hidden
         why = book.get("fixes", {}).get("no_restore", {}).get(str(fp))
@@ -677,29 +691,32 @@ def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False,
     (out_dir / f"{name}.md").write_text(whole, encoding="utf-8", newline="\n")
     written.append(f"{name}.md")
     doc.close()
+    def by_page(key):
+        return {fp: pg[key] for fp, pg in sorted(pages.items()) if pg.get(key)}
+
     return {"name": name, "pages": n, "converted": len(pages), "missing": missing,
             "ocr": ocr, "chapters": files, "written": written,
             "other_files": [f for f in before if f not in written],
-            "extras": {fp: {"banner": pg["n_banner"], "blocks": len(pg["extras"]) - pg["n_banner"],
-                            "words": sum(len(t.split()) for t in pg["extras"]), "recall": round(pg["recall"], 3)}
+            "extras": {fp: {"banner": pg["n_banner"],
+                            "blocks": len(pg["extras"]) - pg["n_banner"],
+                            "words": sum(len(t.split()) for t in pg["extras"]),
+                            "recall": round(pg["recall"], 3)}
                        for fp, pg in sorted(pages.items()) if pg["extras"]},
-            "low_recall": {fp: round(pg["recall"], 3) for fp, pg in sorted(pages.items()) if pg["recall"] < 0.8},
-            "inventions_removed": {fp: pg["inventions"] for fp, pg in sorted(pages.items()) if pg.get("inventions")},
+            "low_recall": {fp: round(pg["recall"], 3) for fp, pg in sorted(pages.items())
+                           if pg["recall"] < 0.8},
+            "inventions_removed": by_page("inventions"),
             "running_heads_removed": sum(len(pg.get("heads", [])) for pg in pages.values()),
-            "running_heads": {fp: pg["heads"] for fp, pg in sorted(pages.items()) if pg.get("heads")},
-            "replaced": {fp: pg["replaced"] for fp, pg in sorted(pages.items()) if pg.get("replaced")},
-            "remarks_removed": {fp: pg["remarks"] for fp, pg in sorted(pages.items()) if pg.get("remarks")},
+            "running_heads": by_page("heads"),
+            "replaced": by_page("replaced"),
+            "remarks_removed": by_page("remarks"),
             "chapter_numbers_added": numbered,
-            "labels_kept": {fp: pg["labels"] for fp, pg in sorted(pages.items()) if pg.get("labels")},
-            "dropped_kept": {fp: pg["kept"] for fp, pg in sorted(pages.items()) if pg.get("kept")},
-            "heading_joins": {fp: pg["joins"] for fp, pg in sorted(pages.items()) if pg.get("joins")},
-            "inventions_kept_in_layer": {fp: pg["kept_layer"] for fp, pg in sorted(pages.items())
-                                         if pg.get("kept_layer")},
-            "layer_text_unconfirmed": {fp: pg["hidden"] for fp, pg in sorted(pages.items()) if pg.get("hidden")},
-            "layer_text_not_restored": {fp: pg["not_restored"] for fp, pg in sorted(pages.items())
-                                        if pg.get("not_restored")},
-            "figures_unlinked": {fp: pg["figure_files"] for fp, pg in sorted(pages.items())
-                                 if pg.get("figure_files")},
+            "labels_kept": by_page("labels"),
+            "dropped_kept": by_page("kept"),
+            "heading_joins": by_page("joins"),
+            "inventions_kept_in_layer": by_page("kept_layer"),
+            "layer_text_unconfirmed": by_page("hidden"),
+            "layer_text_not_restored": by_page("not_restored"),
+            "figures_unlinked": by_page("figure_files"),
             "banner_unrestored": {fp: bad for fp in sorted(pages) if (bad := banner_check(
                 whole.split(f"<!-- page {fp} ")[1].split("<!-- page ")[0], pages[fp]["flags"]))}}
 
@@ -717,7 +734,8 @@ def summary(r) -> str:
                  f"{r['running_heads_removed']} running heads, "
                  f"{sum(map(len, r['remarks_removed'].values()))} engine remarks")
     if r["banner_unrestored"]:
-        lines.append(f"  banner text not restored on pages {_short(sorted(r['banner_unrestored']))}")
+        bad = _short(sorted(r["banner_unrestored"]))
+        lines.append(f"  banner text not restored on pages {bad}")
     if r["other_files"]:
         lines.append(f"  other Markdown files in the folder (not written by this run): "
                      f"{', '.join(r['other_files'])}")

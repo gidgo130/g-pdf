@@ -130,7 +130,8 @@ def math_variants(md):
         x = re.sub(r"\\[A-Za-z]+", " ", m.group(1) or m.group(2) or "")
         return " " + re.sub(r"[^A-Za-z0-9]+", "", x) + " "
     def symbol(m):                       # Symbol-font layers spell beta_11 as 'b11'
-        x = re.sub(r"\\([A-Za-z]+)", lambda g: SYMBOL.get(g.group(1).lower(), " "), m.group(1) or m.group(2) or "")
+        x = re.sub(r"\\([A-Za-z]+)", lambda g: SYMBOL.get(g.group(1).lower(), " "),
+                   m.group(1) or m.group(2) or "")
         return " " + re.sub(r"[^A-Za-z0-9]+", "", x) + " "
     return MATH.sub(" ", md) + "\n" + MATH.sub(glue, md) + "\n" + MATH.sub(symbol, md)
 
@@ -236,7 +237,8 @@ def page_extras(page, md_text, flags, vocab=None, ocr_layer=False, context="", s
                 # scanned page: a sentence whose words are mostly on the page is a table or
                 # diagram read across its columns, not lost text
                 w = words(norm(s))
-                got = sum(c for x, c in w.items() if x in have_w or (len(x) >= 6 and squash(x) in flat))
+                got = sum(c for x, c in w.items()
+                          if x in have_w or (len(x) >= 6 and squash(x) in flat))
                 missing = got < WORDS_PRESENT * sum(w.values())
             if missing and not trusted and share(s, seen(page)) < SEEN:
                 if rejected is not None:
@@ -257,7 +259,8 @@ def page_extras(page, md_text, flags, vocab=None, ocr_layer=False, context="", s
 def banner_check(md_text, flags):
     """Banner drops whose words are not all in the final page text (should be none)."""
     have = words(md_text)
-    return [x.get("text", "") for x in flags if x.get("type") == "dropped" and x.get("what") == "banner"
+    return [x.get("text", "") for x in flags
+            if x.get("type") == "dropped" and x.get("what") == "banner"
             and words(x.get("text", "")) - have]
 
 

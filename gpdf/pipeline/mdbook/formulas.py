@@ -67,7 +67,8 @@ def check(md: str, doc, read_text=None) -> dict:
     suspects = []
     for m in PAGE.finditer(md):
         p = int(m.group(1))
-        nums = [n for g in MATH.finditer(m.group(2)) for n in math_numbers(g.group(1) or g.group(2))]
+        nums = [n for g in MATH.finditer(m.group(2))
+                for n in math_numbers(g.group(1) or g.group(2))]
         if not nums:
             continue
         if p > doc.page_count:
