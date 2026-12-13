@@ -173,6 +173,38 @@ the run to those pages, and `--jobs N` sets how many Tesseract processes run at
 once (the default is one fewer than the number of CPUs). If Tesseract fails on
 a page, that page is left without text and the command exits with code 2.
 
+## Book prep: finishing a PDF
+
+Four commands finish a searchable PDF. Each writes a new file and never changes
+the source:
+
+```powershell
+gpdf-cli strip-text book.pdf -o stripped.pdf --pages 6-8,44   # drop a poor OCR layer, then run ocr again
+gpdf-cli fix-sideways book.pdf -o upright.pdf --pages 32,162-164 --lang eng
+gpdf-cli toc-bookmarks book.pdf --spec toc.txt -o marked.pdf --report toc.json
+gpdf-cli set-metadata marked.pdf -o final.pdf --title "Title" --author "A. Smith; B. Jones"
+```
+
+- **`strip-text`** removes the text layer of the pages you choose. `with-text`
+  means every page that has text. Images, vector art and links are kept, and
+  every image is compared byte for byte. A page that draws no image is never
+  stripped, because its text is the printed text.
+- **`fix-sideways`** reads each page with Tesseract as it is and turned
+  (`--turn 90`, `180` or `270`). It turns a page (lossless `/Rotate`) and gives
+  it a new OCR layer only if the turned reading scores higher; that reading
+  becomes the layer, so each page is read twice. Nothing is written when no
+  page improves (exit code 2). `--tesseract PATH` names the executable.
+- **`toc-bookmarks`** builds bookmarks from a spec typed from the printed
+  contents. Each line is `level|page|title`, where `page` is a printed page
+  number or `fN` for file page N. Printed page numbers are found in the pages'
+  own running heads and feet. Where a book's feet carry other numbers, add a
+  line `#offset FROM-TO:N`. Every entry is checked against its page. A weak
+  match is reported with the best page nearby, never moved (exit code 2). An
+  entry that can't be placed stops the write. Without `-o` it only checks.
+- **`set-metadata`** sets the document information (title, author, subject,
+  keywords, creator, producer). `--clear-dates` removes the creation and
+  modification dates. The pages are not touched.
+
 ## Book prep from the window
 
 The **Book Prep** menu runs split and OCR on the current tab's file, without a

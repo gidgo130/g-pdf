@@ -51,6 +51,17 @@
     gpdf-cli math-crosscheck --spec FILE --out DIR [--scipy-python PATH] [--formulas FILE]
                                                     # transcribed formulas against SciPy
                                                     # through the book's parametrisation
+    gpdf-cli strip-text IN -o OUT --pages RANGE|all|with-text
+                                                    # remove the text layer of those pages
+                                                    # (images byte-identical), for re-OCR
+    gpdf-cli set-metadata IN -o OUT [--title T] [--author A] [--subject S] [--keywords K]
+                        [--clear-dates]             # document info; pages untouched
+    gpdf-cli toc-bookmarks IN --spec FILE [-o OUT] [--report FILE]
+                                                    # bookmarks from a printed contents,
+                                                    # each checked against its page
+    gpdf-cli fix-sideways IN -o OUT --pages RANGE --lang L [--turn 90|180|270] [--tesseract PATH]
+                                                    # turn sideways scans upright where
+                                                    # Tesseract reads them better; new OCR
     gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S]
                         [--wait-engines MIN] -- CMD ...
                                                     # run a long step, stop it when its log
@@ -666,6 +677,84 @@ def build_parser() -> argparse.ArgumentParser:
                          "(math-export, MinerU, Marker/Surya) runs on this machine; if one still "
                          "runs, start nothing and exit 3 (one GPU engine at a time)")
     mw.add_argument("cmd", nargs=argparse.REMAINDER, metavar="-- CMD ...")
+    st = sub.add_parser("strip-text", help="remove the text layer of chosen pages (new file)",
+                        description="Write OUT: IN without the text of the chosen pages, so "
+                                    "`gpdf-cli ocr` can redo a poor OCR layer. Images, vector "
+                                    "art and links are kept; every image stream is compared "
+                                    "byte for byte and nothing is written if one changed. A "
+                                    "page that draws no image is never stripped (its text is "
+                                    "the printed text): it is listed and left as it is.")
+    st.add_argument("input", metavar="IN", type=Path, help="the PDF")
+    st.add_argument("-o", "--out", metavar="OUT", type=Path, required=True,
+                    help="the new PDF (never the source)")
+    st.add_argument("--pages", metavar="RANGE", required=True,
+                    help="1-based pages, e.g. 6-8,44; 'all'; or 'with-text' (every page "
+                         "that has text)")
+    st.add_argument("--force", action="store_true", help="replace an existing OUT")
+    sm = sub.add_parser("set-metadata", help="set title, author and other document info (new file)",
+                        description="Write OUT: IN with the document-info fields given; the "
+                                    "others are kept. Lossless: the pages are not touched and "
+                                    "every image is checked after the save. XMP metadata is left "
+                                    "as it is (a note says when the file has some).")
+    sm.add_argument("input", metavar="IN", type=Path, help="the PDF")
+    sm.add_argument("-o", "--out", metavar="OUT", type=Path, required=True,
+                    help="the new PDF (never the source)")
+    for name in ("title", "author", "subject", "keywords", "creator", "producer"):
+        sm.add_argument(f"--{name}", metavar="TEXT",
+                        help="several authors: one string, e.g. 'A. Smith; B. Jones'"
+                        if name == "author" else None)
+    sm.add_argument("--clear-dates", action="store_true",
+                    help="remove the creation and modification dates")
+    sm.add_argument("--force", action="store_true", help="replace an existing OUT")
+    tb = sub.add_parser("toc-bookmarks", help="bookmarks from a printed table of contents",
+                        description="Place every entry of a bookmark spec on its file page and "
+                                    "check it: the share of the title's words (4+ letters) found "
+                                    "on that page. Spec lines: level|page|title, page a printed "
+                                    "arabic number or fN for file page N; '#offset FROM-TO:N' "
+                                    "says printed pages FROM..TO sit at file page printed+N (TO "
+                                    "may be empty); other # lines are comments. Without "
+                                    "#offset lines, printed numbers are found in the pages' own "
+                                    "running heads and feet. With -o, write IN with exactly "
+                                    "these bookmarks. A weak entry is written where the spec "
+                                    "says and reported with the best page nearby, never moved "
+                                    "(exit code 2); an entry that cannot be placed stops the "
+                                    "write (exit code 1).")
+    tb.add_argument("input", metavar="IN", type=Path, help="the PDF")
+    tb.add_argument("--spec", metavar="FILE", type=Path, required=True,
+                    help="the bookmark spec (UTF-8 text)")
+    tb.add_argument("-o", "--out", metavar="OUT", type=Path,
+                    help="the new PDF (never the source); without it, check only")
+    tb.add_argument("--report", metavar="FILE", type=Path,
+                    help="write every entry's page, evidence and match to this JSON file")
+    tb.add_argument("--min-match", type=float, default=0.6, metavar="X",
+                    help="an entry is weak below this share of its title's words (default 0.6)")
+    tb.add_argument("--force", action="store_true", help="replace an existing OUT")
+    fs = sub.add_parser("fix-sideways", help="turn sideways scanned pages upright and re-OCR them",
+                        description="For each chosen page, Tesseract reads the page as it is and "
+                                    "turned by --turn degrees, both without the old text layer. "
+                                    "Only a page whose turned reading has the higher mean "
+                                    "confidence is turned in OUT (/Rotate, lossless; images "
+                                    "untouched) and gets a new OCR layer; the rest are left as "
+                                    "they were. Nothing is written when no page improves (exit "
+                                    "code 2). Scanned pages only: a page without an image is "
+                                    "never turned.")
+    fs.add_argument("input", metavar="IN", type=Path, help="the PDF")
+    fs.add_argument("-o", "--out", metavar="OUT", type=Path, required=True,
+                    help="the new PDF (never the source)")
+    fs.add_argument("--pages", metavar="RANGE", required=True,
+                    help="the sideways pages (1-based), e.g. 32,162-164")
+    fs.add_argument("--lang", metavar="LANGS", required=True,
+                    help="Tesseract languages, e.g. eng or spa+eng")
+    fs.add_argument("--turn", type=int, default=90, choices=(90, 180, 270),
+                    help="degrees clockwise (default 90)")
+    fs.add_argument("--jobs", metavar="N", type=int,
+                    help="Tesseract processes in parallel (default: CPU count - 1)")
+    fs.add_argument("--report", metavar="FILE", type=Path,
+                    help="write each page's confidences and the decision to this JSON file")
+    fs.add_argument("--tesseract", metavar="PATH",
+                    help="the tesseract executable (default: $GPDF_TESSERACT, PATH, then "
+                         r"C:\Program Files\Tesseract-OCR)")
+    fs.add_argument("--force", action="store_true", help="replace an existing OUT")
     return p
 
 
@@ -779,6 +868,8 @@ def main(argv: list[str] | None = None) -> int:
         return _math_watch_main(args, parser)
     if args.command == "math-crosscheck":
         return _math_crosscheck_main(args)
+    if args.command in FINISH_COMMANDS:
+        return _finish_main(args)
     if args.sheet_only:
         for flag, on in (("--dry-run", args.dry_run), ("--no-sheet", args.no_sheet),
                          ("--report", args.report), ("--accept-flagged", args.accept_flagged)):
@@ -799,6 +890,98 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:  # noqa: BLE001 - one line for the user, not a traceback
         print(f"gpdf-cli: unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
     return EXIT_ERROR
+
+
+FINISH_COMMANDS = ("strip-text", "set-metadata", "toc-bookmarks", "fix-sideways")
+
+
+def _finish_main(args) -> int:
+    try:
+        from gpdf.pipeline import finish, ocr, tesseract
+    except ModuleNotFoundError as e:
+        if e.name in ("numpy", "PIL"):
+            print(f"gpdf-cli: {PREP_HINT}", file=sys.stderr)
+            return EXIT_ERROR
+        raise
+    try:
+        if args.command == "strip-text":
+            res = finish.strip_text(args.input, args.out, args.pages, force=args.force)
+            print(f"wrote {res['output']}: text removed from {len(res['pages'])} page(s): "
+                  f"p. {_pages(res['pages'])}")
+            if res["skipped_no_image"]:
+                print(f"kept the text of p. {_pages(res['skipped_no_image'])}: no image on "
+                      "the page, so the text is what is printed")
+            return EXIT_OK
+        if args.command == "set-metadata":
+            fields = {k: getattr(args, k) for k in finish.META_FIELDS}
+            res = finish.set_metadata(args.input, args.out, fields, args.clear_dates,
+                                      force=args.force)
+            print(f"wrote {res['output']}: set {', '.join(res['changed'])}")
+            if res["xmp"]:
+                print("note: the file also has XMP metadata, which was not changed; some "
+                      "readers show that instead")
+            return EXIT_OK
+        if args.command == "toc-bookmarks":
+            return _toc_bookmarks(args, finish)
+        if args.command == "fix-sideways":
+            return _fix_sideways(args, finish)
+    except (ocr.OcrError, tesseract.TesseractError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 - one line for the user, not a traceback
+        print(f"gpdf-cli: unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
+    return EXIT_ERROR
+
+
+def _fix_sideways(args, finish) -> int:
+    if args.jobs is not None and args.jobs < 1:
+        raise finish.FinishError("--jobs must be at least 1")
+    res = finish.fix_sideways(args.input, args.out, args.pages, args.lang, args.turn,
+                              jobs=args.jobs, force=args.force,
+                              tesseract_exe=args.tesseract)
+
+    def conf(r):
+        return f"{r['mean_conf']:.0f}" if r["mean_conf"] is not None else r["status"]
+
+    for r in res["pages"]:
+        print(f"  p. {r['page']:>4}  as is {conf(r['as_is']):>8}  turned {conf(r['turned']):>8}"
+              f"  -> {'turned' if r['turn'] else 'left as it was'}")
+    if args.report:
+        import json
+
+        args.report.write_text(json.dumps(res, indent=1, ensure_ascii=False) + "\n",
+                               encoding="utf-8")
+    if not res["written"]:
+        print("no page reads better turned: nothing written")
+        return EXIT_UNREVIEWED
+    print(f"wrote {res['output']}: turned p. {_pages(res['turned'])}")
+    return EXIT_OK
+
+
+def _toc_bookmarks(args, finish) -> int:
+    res = finish.toc_bookmarks(args.input, args.spec, args.out, args.min_match,
+                               force=args.force)
+    for e in res["unplaced"]:
+        print(f"NOT PLACED  p. {e['page']:>5}  {e['title']}  (spec line {e['line']})")
+    for e in res["weak"]:
+        b = e["best_near"]
+        print(f"WEAK  p. {e['page']:>5} -> file {e['file']:>4}  match {e['match']:.2f}  "
+              f"best near: file {b['file']} ({b['match']:.2f})  {e['title']}")
+    if args.report:
+        import json
+
+        args.report.write_text(json.dumps(res, indent=1, ensure_ascii=False) + "\n",
+                               encoding="utf-8")
+    print(f"{len(res['entries'])} entries: {len(res['unplaced'])} not placed, "
+          f"{len(res['weak'])} weak; file - printed page offsets: {res['offsets'] or 'none'}")
+    if res["written"]:
+        print(f"wrote {res['output']}")
+    elif args.out is None:
+        print("check only (no -o): nothing written")
+    else:
+        print("nothing written: fix the entries that could not be placed")
+    if res["unplaced"]:
+        return EXIT_ERROR
+    return EXIT_UNREVIEWED if res["weak"] else EXIT_OK
 
 
 def _ocr_main(args, parser) -> int:
