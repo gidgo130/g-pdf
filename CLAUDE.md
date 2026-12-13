@@ -6,6 +6,8 @@ g-pdf is a local PDF workstation: PySide6 (Qt) + PyMuPDF, AGPL-3.0-or-later.
 ## Environment (Windows, PowerShell)
 - Activate: `.\.venv\Scripts\Activate.ps1` (Python 3.14). Install: `python -m pip install -e ".[dev]"`.
 - Test: `python -m pytest -q` (Qt runs offscreen via `tests/conftest.py`). Run it before every commit.
+- Lint: `python -m ruff check .` (settings in `pyproject.toml`). Run it before every commit too;
+  CI fails on a finding.
 - Launch: `python -m gpdf [files]`. Hand-test files live in `private/manual/`.
 - `tests/realinput/` drives a real X11 mouse (xdotool under Xvfb). It runs only in CI and is
   skipped on Windows; add a test there for any new drag/drop or mouse gesture.
