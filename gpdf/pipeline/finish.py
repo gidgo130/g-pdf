@@ -333,7 +333,8 @@ def _trial(data, indices, turn, tess, langs, jobs, layers=None):
                                                else keep)))
 
 
-def fix_sideways(src, out, pages, langs, turn=90, tess=None, jobs=None, force=False) -> dict:
+def fix_sideways(src, out, pages, langs, turn=90, tess=None, jobs=None, force=False,
+                 tesseract_exe=None) -> dict:
     """Turn sideways scanned pages upright (/Rotate + ``turn``, lossless) and give them a new
     OCR layer. Each page of ``pages`` is read by Tesseract as it is and turned, both without
     its old text; only a page whose turned reading has the higher mean confidence is turned
@@ -350,7 +351,7 @@ def fix_sideways(src, out, pages, langs, turn=90, tess=None, jobs=None, force=Fa
     doc = open_pdf(src)
     try:
         indices = parse_pages(pages, len(doc))
-        tess = tess or tesseract.prepare(langs)
+        tess = tess or tesseract.prepare(langs, tesseract_exe)
         jobs = max(1, jobs or (os.cpu_count() or 2) - 1)
         data = src.read_bytes()
         before = _trial(data, indices, 0, tess, langs, jobs)

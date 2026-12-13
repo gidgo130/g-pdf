@@ -104,3 +104,11 @@ def test_each_page_is_read_twice(sideways_book, tmp_path, monkeypatch):
     with pymupdf.open(out) as b:
         assert b[0].rotation == 90 and "the" in b[0].get_text().lower()
 
+
+def test_cli_tesseract_option(sideways_book, tmp_path, capsys):
+    out = tmp_path / "out.pdf"
+    assert cli.main(["fix-sideways", str(sideways_book), "-o", str(out), "--pages", "1",
+                     "--lang", LANG, "--tesseract", str(tmp_path / "no-tesseract.exe")]) == 1
+    assert "no-tesseract.exe" in capsys.readouterr().err and not out.exists()
+    assert cli.main(["fix-sideways", str(sideways_book), "-o", str(out), "--pages", "1",
+                     "--lang", LANG, "--jobs", "1", "--tesseract", TESS.exe]) == 0

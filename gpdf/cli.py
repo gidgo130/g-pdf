@@ -59,7 +59,7 @@
     gpdf-cli toc-bookmarks IN --spec FILE [-o OUT] [--report FILE]
                                                     # bookmarks from a printed contents,
                                                     # each checked against its page
-    gpdf-cli fix-sideways IN -o OUT --pages RANGE --lang L [--turn 90|180|270]
+    gpdf-cli fix-sideways IN -o OUT --pages RANGE --lang L [--turn 90|180|270] [--tesseract PATH]
                                                     # turn sideways scans upright where
                                                     # Tesseract reads them better; new OCR
     gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S]
@@ -751,6 +751,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Tesseract processes in parallel (default: CPU count - 1)")
     fs.add_argument("--report", metavar="FILE", type=Path,
                     help="write each page's confidences and the decision to this JSON file")
+    fs.add_argument("--tesseract", metavar="PATH",
+                    help="the tesseract executable (default: $GPDF_TESSERACT, PATH, then "
+                         r"C:\Program Files\Tesseract-OCR)")
     fs.add_argument("--force", action="store_true", help="replace an existing OUT")
     return p
 
@@ -933,7 +936,8 @@ def _fix_sideways(args, finish) -> int:
     if args.jobs is not None and args.jobs < 1:
         raise finish.FinishError("--jobs must be at least 1")
     res = finish.fix_sideways(args.input, args.out, args.pages, args.lang, args.turn,
-                              jobs=args.jobs, force=args.force)
+                              jobs=args.jobs, force=args.force,
+                              tesseract_exe=args.tesseract)
 
     def conf(r):
         return f"{r['mean_conf']:.0f}" if r["mean_conf"] is not None else r["status"]
