@@ -206,6 +206,19 @@ def test_missing_page_is_marked(tmp_path):
     assert "<!-- page 6: not converted -->" in (tmp_path / "out" / "out.md").read_text("utf-8")
 
 
+
+def test_a_book_without_bookmarks_is_one_file(tmp_path):
+    export, pdf = make_book(tmp_path)
+    doc = pymupdf.open(pdf)
+    doc.set_toc([])
+    doc.save(str(tmp_path / "plain.pdf"))
+    r = A.assemble(export, tmp_path / "plain.pdf", dict(BOOK), tmp_path / "out")
+    assert r["written"] == ["out.md"] and r["chapters"] == []
+    whole = (tmp_path / "out" / "out.md").read_text(encoding="utf-8")
+    assert whole.count("<!-- page ") == 6
+    assert "\n# Quality Handbook\n" in whole       # no page is known to open a chapter: the
+    assert "\n## 1 Bakery basics\n" in whole       # book's title is the one # heading
+
 def test_command_line(book, tmp_path, capsys):
     export, pdf, out = book
     bf = tmp_path / "book.json"
