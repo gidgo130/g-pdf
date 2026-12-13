@@ -106,7 +106,6 @@ def _notes_doc(path, superscript=True):
     s = Sheet(doc)
     ws = words(400, 40)
     s.justify(ws[:12])
-    x = X0 + 15
     s.y += 0
     # a line with a glued marker ("vanguardias1") and a superscript one
     line = "las vanguardias1 de la época y la crítica"
@@ -364,7 +363,7 @@ def test_paragraph_continued_over_a_page_break(tmp_path):
     doc = pymupdf.open()
     s = Sheet(doc)
     ws = words(700, 120)
-    lines = s.para(ws[:60], last_full=True)
+    s.para(ws[:60], last_full=True)
     s2 = Sheet(doc)
     rest = s2.para(ws[60:], indent=0)
     s2.para(words(701, 30))
@@ -796,9 +795,9 @@ def test_last_line_of_an_indented_paragraph_is_not_a_hanging_indent(tmp_path):
     doc = pymupdf.open()
     s = Sheet(doc)
     ws = words(1900, 60)
-    a = s.para(ws[:20])
-    b = s.para(ws[20:40])
-    c = s.para(ws[40:])
+    s.para(ws[:20])
+    s.para(ws[20:40])
+    s.para(ws[40:])
     save(doc, path)
     records, *_ = run(path)
     assert [len(r["text"].split()) for r in records] == [20, 20, 20]

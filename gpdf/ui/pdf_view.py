@@ -402,9 +402,7 @@ class PdfView(QAbstractScrollArea):
             return
 
         vy = self.verticalScrollBar().value()
-        vx = self.horizontalScrollBar().value()
-        vp_w, vp_h = self.viewport().width(), self.viewport().height()
-        stack_w = max(self._content_w, vp_w)
+        vp_h = self.viewport().height()
         dpr = self.devicePixelRatioF()
         border = QColor(0, 0, 0, 70)
 

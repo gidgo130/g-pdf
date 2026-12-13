@@ -52,7 +52,7 @@ class Sheet:
              last_full=False) -> list[list[str]]:
         """A justified paragraph (first line indented, last line ragged unless
         ``last_full``); returns its lines."""
-        lines, cur, x = [], [], x0 + indent
+        lines, cur = [], []
         space = width(" ", size, self.font)
         for w in ws:
             left = x0 + indent if not lines else x0

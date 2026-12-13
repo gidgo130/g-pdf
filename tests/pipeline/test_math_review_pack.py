@@ -86,7 +86,7 @@ def test_display_kinds_by_default_in_batches_with_a_filled_brief(export, tmp_pat
 
 def test_inline_sample_is_seeded_per_chapter(export, tmp_path):
     a = pack.pack(export, tmp_path / "a", inline_sample=2, seed=7)
-    b = pack.pack(export, tmp_path / "b", inline_sample=2, seed=7)
+    pack.pack(export, tmp_path / "b", inline_sample=2, seed=7)
     assert a["by_kind"]["inline_span"] == 4                          # 2 per chapter
     assert list(a["chapters"].values()) == [{"spans": 4, "picked": 2}, {"spans": 2, "picked": 2}]
     ka = [x["key"] for x in lines(tmp_path / "a" / "batch01" / "items.jsonl")]

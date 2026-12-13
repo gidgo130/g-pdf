@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from gpdf import APP_NAME
 from gpdf.core.document import PdfDocument, PdfOpenError
-from gpdf.ui.detachable_tabs import DetachableTabWidget, accepts_drag, dropped_pdf_paths
+from gpdf.ui.detachable_tabs import DetachableTabWidget, dropped_pdf_paths
 from gpdf.ui.doc_tab import DocumentTab
 from gpdf.ui.pdf_view import TOOL_ADD_IMAGE, TOOL_ADD_TEXT, TOOL_BROWSE, TOOL_EDIT_TEXT
 from gpdf.ui.prep_actions import BookPrep

@@ -35,7 +35,7 @@ from gpdf.core.commands import (
     RotateCommand,
     SetPageBytesCommand,
 )
-from gpdf.core.history import Command, CompositeCommand, History
+from gpdf.core.history import Command, History
 
 
 class PdfOpenError(Exception):

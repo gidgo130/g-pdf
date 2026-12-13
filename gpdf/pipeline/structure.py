@@ -237,7 +237,6 @@ def _parse_item(text: str, authored: bool, carry: str | None,
     title, num, _, _ = _number_at_end(t)
     if num is None:
         title = _strip_junk(t)
-    author = None
     m = _QUOTED.match(title)
     if m:
         return m.group("title").strip(), (m.group("author") or carry or None), num
@@ -660,7 +659,6 @@ def _levels(entries: list[ContentsEntry]) -> list[ContentsEntry]:
                   and not any(e.author for e in plain))        # not a list of texts
     header_level = 0
     last_header = False
-    entry_level = 1
     parent: ContentsEntry | None = None       # the entry a sub-list hangs from
     sub_kind = ""                              # "page" | "numbered" | "roman"
     sub_first: ContentsEntry | None = None

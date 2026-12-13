@@ -3,7 +3,6 @@
 against the running heads, running-head runs, sections tiling the units, roles and
 confidence, the sections files and the run log; sources and the text folder only read."""
 
-import pytest
 
 from gpdf.pipeline import structure as st
 

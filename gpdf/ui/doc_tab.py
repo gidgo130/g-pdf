@@ -18,7 +18,7 @@ from gpdf.ui.find_bar import FindBar
 from gpdf.ui.ocr_check import OcrCheckPanel, ReportError, load_report
 from gpdf.ui.page_panel import PagePanel
 from gpdf.ui.pdf_view import (
-    TOOL_ADD_IMAGE, TOOL_ADD_TEXT, TOOL_BROWSE, TOOL_EDIT_TEXT, PdfView,
+    TOOL_ADD_IMAGE, TOOL_ADD_TEXT, TOOL_EDIT_TEXT, PdfView,
 )
 from gpdf.ui.properties_dialog import PropertiesDialog
 from gpdf.ui.read_aloud import ReadAloudBar, ReadAloudController

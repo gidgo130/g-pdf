@@ -31,7 +31,7 @@ import pymupdf
 from gpdf import __version__
 from gpdf.pipeline import catalogue, ocr, quality, tesseract
 from gpdf.pipeline.split import same_file
-from gpdf.pipeline.survey import EXCLUDE, KEEP_TEXT, OCR_MISSING, REBUILD, sha256
+from gpdf.pipeline.survey import OCR_MISSING, REBUILD, sha256
 
 SCHEMA = 1
 APPLIED = catalogue.APPLIED_LOG
