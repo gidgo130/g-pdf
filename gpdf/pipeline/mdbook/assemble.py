@@ -23,7 +23,13 @@ book file (JSON: title, authors, ... and the rules below), and writes:
 - running heads/feet the engine dropped that carry content (keep_dropped, e.g. 'Example 70'
   page feet) put back at the end of their page; table and figure labels it dropped put back;
 - lines that are the engine's remarks about the image ("The image is too blurry ...") removed;
-- numbered headings the engine cut in two rejoined.
+- numbered headings the engine cut in two rejoined;
+- the book file's hand fixes ("fixes"), each with its reason: blank_pages (the page's whole
+  conversion dropped), drop (paragraphs starting with the given text), keep (flagged
+  paragraphs that are book text), replace (exact text swapped on a page or every page '*'),
+  no_restore (a page whose missing layer text is not restored, e.g. flowchart box text);
+- with a figure map (page -> image files, in marker order), an image link after each figure
+  marker.
 Chapters are the bookmarks at the book's chapter_level (or matching chapter_regex); a part
 opener bookmark (a higher level) within 2 pages of the next chapter is folded into that
 chapter (named in `part`). Pages before the first chapter go to 00-front-matter.md. Every
@@ -57,7 +63,9 @@ FRONT_FIELDS = ("title", "authors", "edition", "year", "publisher", "language", 
 RULES = {"chapter_level": int, "chapter_regex": str, "running_heads": str, "keep_dropped": str,
          "no_printed_pages": bool, "layer_clean": bool, "layer_trusted": bool,
          "layer_from_ocr": bool, "drop_cjk_cyrillic": bool, "pdf_link": str, "ocr_lang": str,
-         "notes": str}
+         "notes": str, "fixes": dict}
+FIXES = {"blank_pages": "pages", "no_restore": "pages", "drop": ("start",),
+         "keep": ("start",), "replace": ("old", "new")}
 
 
 class MdBookError(Exception):
@@ -87,6 +95,7 @@ def check_book(book) -> dict:
             raise MdBookError(f"the book file has an unknown key '{key}'")
         if not isinstance(value, RULES[key]) or (RULES[key] is int and isinstance(value, bool)):
             raise MdBookError(f"'{key}' in the book file must be {RULES[key].__name__}")
+    check_fixes(book.get("fixes", {}))
     for key in ("chapter_regex", "running_heads", "keep_dropped"):
         if key in book:
             try:
@@ -94,6 +103,32 @@ def check_book(book) -> dict:
             except re.error as e:
                 raise MdBookError(f"'{key}' in the book file is not a valid pattern: {e}") from None
     return book
+
+
+def check_fixes(fixes) -> None:
+    for kind, value in fixes.items():
+        if kind not in FIXES:
+            raise MdBookError(f"unknown fix '{kind}' (known: {', '.join(FIXES)})")
+        if FIXES[kind] == "pages":
+            if not isinstance(value, dict):
+                raise MdBookError(f"fix '{kind}' must map page numbers to reasons")
+            for page, why in value.items():
+                if not str(page).isdigit() or not isinstance(why, str):
+                    raise MdBookError(f"fix '{kind}': '{page}' is not a page number with a reason")
+            continue
+        if not isinstance(value, list):
+            raise MdBookError(f"fix '{kind}' must be a list")
+        for item in value:
+            if not isinstance(item, dict):
+                raise MdBookError(f"fix '{kind}': every entry is an object")
+            page = item.get("page")
+            if not ((isinstance(page, int) and not isinstance(page, bool) and page > 0)
+                    or (page == "*" and kind != "keep")):
+                raise MdBookError(f"fix '{kind}': page must be a page number"
+                                  + ("" if kind == "keep" else " or '*'") + f", not {page!r}")
+            for key in FIXES[kind]:
+                if not isinstance(item.get(key), str) or (key != "new" and not item[key]):
+                    raise MdBookError(f"fix '{kind}' on page {page} needs '{key}'")
 
 
 def slugify(s, n=50):
@@ -174,9 +209,14 @@ def drop_paragraphs(body, starts):
 def remove_inventions(book, pages, doc):
     """A paragraph flagged only for a low Tesseract share is kept when the PDF's own text layer
     holds it: Tesseract reads nothing on a table printed sideways. The engine reads only the
-    image, so hidden layer text cannot vouch for an invention."""
+    image, so hidden layer text cannot vouch for an invention. The book's fixes come next."""
+    fx = book.get("fixes", {})
     for fp, pg in pages.items():
         gone = []
+        reason = fx.get("blank_pages", {}).get(str(fp))
+        if reason:
+            gone.append({"why": "fix: " + reason, "text": norm("\n".join(pg["body"]))})
+            pg["body"], pg["blank"] = [], True
         starts, weak = [], []
         for fl in pg["flags"]:
             if fl.get("type") != "invention_suspect" or str(fl.get("start", "")).startswith("[Figure"):
@@ -187,6 +227,9 @@ def remove_inventions(book, pages, doc):
                 starts.append(fl["start"])
             elif share is not None and float(share) < 0.2:
                 weak.append(fl["start"])
+        keep = [k["start"] for k in fx.get("keep", []) if k["page"] == fp]
+        starts = [st for st in starts if not any(st.startswith(k[:40]) for k in keep)]
+        weak = [st for st in weak if not any(st.startswith(k[:40]) for k in keep)]
         if weak:
             flat = squash(doc[fp - 1].get_text())
             for st in weak:
@@ -198,6 +241,16 @@ def remove_inventions(book, pages, doc):
         if starts:
             pg["body"], removed = drop_paragraphs(pg["body"], starts)
             gone += [{"why": "flagged invention", "text": t} for t in removed]
+        for d in fx.get("drop", []):
+            if d["page"] in (fp, "*"):
+                pg["body"], removed = drop_paragraphs(pg["body"], [d["start"]])
+                gone += [{"why": "fix: " + d.get("reason", "drop"), "text": t} for t in removed]
+        for r in fx.get("replace", []):
+            if r["page"] in (fp, "*"):
+                new = [ln.replace(r["old"], r["new"]) for ln in pg["body"]]
+                if new != pg["body"]:
+                    pg.setdefault("replaced", []).append(f"{r['old']} -> {r['new']}")
+                pg["body"] = new
         if book.get("drop_cjk_cyrillic"):
             body = []
             for ln in pg["body"]:
@@ -373,6 +426,7 @@ def render_page(fp, pg, first_page):
     """The page file as math-export wrote it (its spacing kept, so a paragraph that runs
     over the page break stays joined), with only the marker, headings and figures changed."""
     out = [marker(fp, pg)]
+    figs = list(pg.get("figure_files") or [])        # the figure map's images, in order
     for ln in join_split_headings(pg["body"], pg.setdefault("joins", [])):
         ln = unspan(ln)
         ln = re.sub(r"<eq>(.*?)</eq>", r"\\(\1\\)", ln)   # math in table cells, as inline LaTeX
@@ -396,6 +450,8 @@ def render_page(fp, pg, first_page):
                 ln = f"*{text}* [figure: page {fp}]"
             else:
                 ln = f"*{label}* [figure: page {fp}]" if label else f"[figure: page {fp}]"
+            if figs:
+                ln += f"\n\n![{label or 'figure'}]({figs.pop(0)})"
         out.append(ln)
     text = "\n".join(out)
     text = text if text.endswith("\n") else text + "\n"
@@ -513,9 +569,26 @@ def check_out_dir(out_dir, force) -> list:
     return sorted(p.name for p in out_dir.glob("*.md")) if out_dir.is_dir() else []
 
 
-def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False) -> dict:
+def load_figures(path) -> dict:
+    """A figure map: {"pages": {"12": ["figures/p0012-1.png", ...]}} (or the pages object
+    alone); the files are linked as given, relative to the output folder."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise MdBookError(f"cannot read the figure map {path}: {e}") from None
+    pages = data.get("pages", data) if isinstance(data, dict) else None
+    if not isinstance(pages, dict) or not all(
+            str(k).isdigit() and isinstance(v, list) and all(isinstance(x, str) for x in v)
+            for k, v in pages.items()):
+        raise MdBookError(f"{path} is not a figure map (page number -> list of image files)")
+    return pages
+
+
+def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False,
+             figures=None) -> dict:
     """Write the book's Markdown into `out_dir`; return the report. `seen` is an ImageText
-    (Tesseract) for the restore step; it is needed unless the book's layer_trusted is set."""
+    (Tesseract) for the restore step; it is needed unless the book's layer_trusted is set.
+    `figures` maps a page number (as text) to its image files, linked in marker order."""
     book = check_book(book)
     export, out_dir = Path(export), Path(out_dir)
     name = name or out_dir.name
@@ -558,6 +631,9 @@ def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False) -> d
                                        book.get("layer_clean", False), book.get("layer_trusted", False))
         if hidden:
             pg["hidden"] = hidden
+        why = book.get("fixes", {}).get("no_restore", {}).get(str(fp))
+        if blocks and why:                   # figure-box text: the figure marker stands for it
+            pg["not_restored"], blocks = {"why": why, "text": blocks}, []
         pg["extras"], pg["n_banner"], pg["recall"] = ban + blocks, len(ban), rec
     ocr = ocr_label(book, len(ocr_pages), n)
     base = {k: book.get(k) for k in FRONT_FIELDS}
@@ -568,6 +644,8 @@ def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False) -> d
     if chaps and chaps[0]["start"] > 1:
         chaps.insert(0, {"title": "Front matter", "start": 1, "end": chaps[0]["start"] - 1,
                          "part": None, "front": True})
+    for p in pages:
+        pages[p]["figure_files"] = list((figures or {}).get(str(p), []))
     body_all = []
     numbered = []
     written = []
@@ -609,6 +687,7 @@ def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False) -> d
             "inventions_removed": {fp: pg["inventions"] for fp, pg in sorted(pages.items()) if pg.get("inventions")},
             "running_heads_removed": sum(len(pg.get("heads", [])) for pg in pages.values()),
             "running_heads": {fp: pg["heads"] for fp, pg in sorted(pages.items()) if pg.get("heads")},
+            "replaced": {fp: pg["replaced"] for fp, pg in sorted(pages.items()) if pg.get("replaced")},
             "remarks_removed": {fp: pg["remarks"] for fp, pg in sorted(pages.items()) if pg.get("remarks")},
             "chapter_numbers_added": numbered,
             "labels_kept": {fp: pg["labels"] for fp, pg in sorted(pages.items()) if pg.get("labels")},
@@ -617,6 +696,10 @@ def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False) -> d
             "inventions_kept_in_layer": {fp: pg["kept_layer"] for fp, pg in sorted(pages.items())
                                          if pg.get("kept_layer")},
             "layer_text_unconfirmed": {fp: pg["hidden"] for fp, pg in sorted(pages.items()) if pg.get("hidden")},
+            "layer_text_not_restored": {fp: pg["not_restored"] for fp, pg in sorted(pages.items())
+                                        if pg.get("not_restored")},
+            "figures_unlinked": {fp: pg["figure_files"] for fp, pg in sorted(pages.items())
+                                 if pg.get("figure_files")},
             "banner_unrestored": {fp: bad for fp in sorted(pages) if (bad := banner_check(
                 whole.split(f"<!-- page {fp} ")[1].split("<!-- page ")[0], pages[fp]["flags"]))}}
 

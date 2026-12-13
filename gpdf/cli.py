@@ -690,6 +690,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the whole book's file name, NAME.md (default: the folder's name)")
     ma.add_argument("--report", type=Path, metavar="FILE",
                     help="write the full report (every change, per page) to this JSON file")
+    ma.add_argument("--figures", type=Path, metavar="FILE",
+                    help="a figure map (JSON, page number -> image files in marker order): "
+                         "an image link goes after each figure marker")
     ma.add_argument("--tesseract", metavar="PATH", help="the Tesseract executable")
     ma.add_argument("--force", action="store_true",
                     help="write into a folder that is not empty: replace the files this run "
@@ -1405,8 +1408,9 @@ def _md_assemble_main(args) -> int:
         if not book.get("layer_trusted"):
             lang = book.get("ocr_lang") or extras.tess_lang(book["language"])
             seen = extras.ImageText(tesseract.prepare(lang, args.tesseract), lang)
+        figures = assemble.load_figures(args.figures) if args.figures else None
         res = assemble.assemble(args.export, args.pdf, book, args.out, args.name, seen,
-                                args.force)
+                                args.force, figures)
         if args.report:
             args.report.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n",
                                    encoding="utf-8")
