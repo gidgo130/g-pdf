@@ -59,6 +59,9 @@
     gpdf-cli toc-bookmarks IN --spec FILE [-o OUT] [--report FILE]
                                                     # bookmarks from a printed contents,
                                                     # each checked against its page
+    gpdf-cli split-chapters IN --spec FILE [-o OUTDIR]
+                                                    # one PDF per page range (name.pdf|25-66),
+                                                    # with its bookmarks; text layer kept
     gpdf-cli fix-sideways IN -o OUT --pages RANGE --lang L [--turn 90|180|270] [--tesseract PATH]
                                                     # turn sideways scans upright where
                                                     # Tesseract reads them better; new OCR
@@ -738,6 +741,23 @@ def build_parser() -> argparse.ArgumentParser:
     tb.add_argument("--min-match", type=float, default=0.6, metavar="X",
                     help="an entry is weak below this share of its title's words (default 0.6)")
     tb.add_argument("--force", action="store_true", help="replace an existing OUT")
+    sc = sub.add_parser("split-chapters", help="one PDF per chapter, from a list of page ranges",
+                        description="Write one PDF into OUTDIR per spec line `name.pdf|from-to` "
+                                    "(1-based file pages, e.g. ch01.pdf|25-66; # lines are "
+                                    "comments). Each file gets its pages as they are (text "
+                                    "layer kept, lossless save), the bookmarks on those pages "
+                                    "moved to their new page numbers, and the source's "
+                                    "document info, the title followed by the first bookmark. "
+                                    "Every page's text and images are checked against the "
+                                    "source. Pages in no range, and pages in more than one, "
+                                    "are listed. Without -o, check only: each range's page "
+                                    "count and the first lines of its first page.")
+    sc.add_argument("input", metavar="IN", type=Path, help="the PDF")
+    sc.add_argument("--spec", metavar="FILE", type=Path, required=True,
+                    help="the page ranges (UTF-8 text)")
+    sc.add_argument("-o", "--out", metavar="OUTDIR", type=Path,
+                    help="the folder for the new PDFs (made if missing); without it, check only")
+    sc.add_argument("--force", action="store_true", help="replace existing files in OUTDIR")
     fs = sub.add_parser("fix-sideways", help="turn sideways scanned pages upright and re-OCR them",
                         description="For each chosen page, Tesseract reads the page as it is and "
                                     "turned by --turn degrees, both without the old text layer. "
@@ -954,7 +974,8 @@ def main(argv: list[str] | None = None) -> int:
     return EXIT_ERROR
 
 
-FINISH_COMMANDS = ("strip-text", "set-metadata", "toc-bookmarks", "fix-sideways")
+FINISH_COMMANDS = ("strip-text", "set-metadata", "toc-bookmarks", "split-chapters",
+                   "fix-sideways")
 
 
 def _finish_main(args) -> int:
@@ -985,6 +1006,8 @@ def _finish_main(args) -> int:
             return EXIT_OK
         if args.command == "toc-bookmarks":
             return _toc_bookmarks(args, finish)
+        if args.command == "split-chapters":
+            return _split_chapters(args, finish)
         if args.command == "fix-sideways":
             return _fix_sideways(args, finish)
     except (ocr.OcrError, tesseract.TesseractError, OSError) as e:
@@ -1044,6 +1067,23 @@ def _toc_bookmarks(args, finish) -> int:
     if res["unplaced"]:
         return EXIT_ERROR
     return EXIT_UNREVIEWED if res["weak"] else EXIT_OK
+
+
+def _split_chapters(args, finish) -> int:
+    res = finish.split_chapters(args.input, args.spec, args.out, force=args.force)
+    width = max(len(p["name"]) for p in res["parts"])
+    for p in res["parts"]:
+        size = p.get("size")
+        size = ("" if size is None else f"{size / 1e6:7.2f} MB" if size >= 1e6
+                else f"{size / 1e3:7.0f} KB")
+        print(f"{p['name']:<{width}}  p. {p['from']:>4}-{p['to']:<4} {p['pages']:>4} pages"
+              f"{size}  {len(p['bookmarks'])} bookmark(s)  | {p['start']}")
+    print(f"{res['total_pages']} pages in {len(res['parts'])} files; left out: "
+          f"{finish.page_ranges(res['left_out']) or 'none'}"
+          + (f"; in more than one file: {finish.page_ranges(res['overlap'])}"
+             if res["overlap"] else ""))
+    print(f"wrote {args.out}" if res["written"] else "check only (no -o): nothing written")
+    return EXIT_OK
 
 
 def _ocr_main(args, parser) -> int:

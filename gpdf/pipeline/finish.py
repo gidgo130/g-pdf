@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Finishing steps for a book PDF (gpdf-cli strip-text, set-metadata, toc-bookmarks,
-fix-sideways).
+split-chapters, fix-sideways).
 
-Every step writes a new file, never the source: through ``ocr.save`` (a temporary file in
+Every step writes new files, never the source: through ``ocr.save`` (a temporary file in
 the output's folder, reopened and checked, then renamed). Steps that must not touch the
 page images compare every image stream of every page byte for byte before and after, and
 write nothing if one changed. (An uncompressed stream is Flate-compressed on save: lossless, but
@@ -383,3 +383,124 @@ def fix_sideways(src, out, pages, langs, turn=90, tess=None, jobs=None, force=Fa
     finally:
         doc.close()
     return res
+
+
+# --- split-chapters --------------------------------------------------------------------
+
+def page_ranges(nums) -> str:
+    """1-based page numbers as compact ranges: [1, 2, 3, 7] -> "1-3, 7"."""
+    nums, out = sorted(nums), []
+    for n in nums:
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
+
+
+def parse_split_spec(text, count) -> list[dict]:
+    """The parts of a split spec: one `name.pdf|from-to` line per output file (1-based
+    file pages, or one page); lines starting with # are comments."""
+    parts, seen = [], set()
+    for n, ln in enumerate(text.splitlines(), 1):
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        try:
+            name, rng = (s.strip() for s in ln.split("|"))
+            a, _, b = rng.partition("-")
+            a, b = int(a), int(b or a)
+        except ValueError:
+            raise FinishError(f"spec line {n}: expected name.pdf|from-to (e.g. "
+                              f"ch01.pdf|25-66), got {ln!r}") from None
+        if (Path(name).name != name or name.startswith(".")
+                or not name.lower().endswith(".pdf")):
+            raise FinishError(f"spec line {n}: {name!r} is not a plain .pdf file name")
+        if name.lower() in seen:
+            raise FinishError(f"spec line {n}: {name} is named twice")
+        if not 1 <= a <= b <= count:
+            raise FinishError(f"spec line {n}: pages {a}-{b} are outside 1-{count}")
+        seen.add(name.lower())
+        parts.append({"line": n, "name": name, "from": a, "to": b})
+    if not parts:
+        raise FinishError("the spec has no parts")
+    return parts
+
+
+def part_toc(toc, a, b) -> list[list]:
+    """The bookmarks ([level, title, page], 1-based) on pages a..b, for a file of just
+    those pages: each page moved to page - a + 1, each level one more than the number of
+    its ancestors that are kept (a bookmark whose parent is outside moves up)."""
+    out, stack = [], []                     # stack: kept? for each open ancestor
+    for lvl, title, page, *_ in toc:
+        del stack[lvl - 1:]
+        keep = a <= page <= b
+        if keep:
+            out.append([sum(stack) + 1, title, page - a + 1])
+        stack.append(keep)
+    return out
+
+
+def _page_check(doc, i):
+    """Page ``i``'s text and the sha256 of each decoded image it draws."""
+    page = doc[i]
+    return page.get_text(), [hashlib.sha256(doc.xref_stream(x) or b"").hexdigest()
+                             for x, *_ in page.get_images(full=True)]
+
+
+def split_chapters(src, spec, out_dir=None, force=False) -> dict:
+    """One PDF in ``out_dir`` per part of ``spec`` (a file, see parse_split_spec): the
+    pages as they are, the bookmarks in the range (part_toc) and the source's document
+    info, the title followed by the part's first bookmark. Every page's text and decoded
+    images are checked against the source; a file that fails is removed. Without
+    ``out_dir``, check only: nothing is written."""
+    src = Path(src)
+    try:
+        text = Path(spec).read_text(encoding="utf-8")
+    except OSError as e:
+        raise FinishError(f"cannot read the spec: {e}") from None
+    doc = open_pdf(src)
+    try:
+        parts = parse_split_spec(text, len(doc))
+        if out_dir is not None:
+            for p in parts:
+                check_output(src, Path(out_dir) / p["name"], force)
+        toc, meta = doc.get_toc(simple=True), doc.metadata or {}
+        for p in parts:
+            p["pages"] = p["to"] - p["from"] + 1
+            p["bookmarks"] = part_toc(toc, p["from"], p["to"])
+            lines = [s.strip() for s in doc[p["from"] - 1].get_text().splitlines()]
+            p["start"] = " / ".join(s for s in lines if s)[:70]
+        if out_dir is not None:
+            Path(out_dir).mkdir(parents=True, exist_ok=True)
+            for p in parts:
+                _write_part(doc, meta, p, Path(out_dir) / p["name"])
+        hits = [0] * len(doc)
+        for p in parts:
+            for i in range(p["from"] - 1, p["to"]):
+                hits[i] += 1
+    finally:
+        doc.close()
+    return {"parts": parts, "total_pages": sum(p["pages"] for p in parts),
+            "left_out": [i + 1 for i, h in enumerate(hits) if not h],
+            "overlap": [i + 1 for i, h in enumerate(hits) if h > 1],
+            "written": out_dir is not None}
+
+
+def _write_part(doc, meta, p, out) -> None:
+    a = p["from"] - 1
+    with pymupdf.open() as part:
+        part.insert_pdf(doc, from_page=a, to_page=p["to"] - 1)
+        part.set_toc(p["bookmarks"])
+        info = {k: v for k, v in meta.items() if k in META_FIELDS + ("creationDate", "modDate")}
+        first = p["bookmarks"][0][1] if p["bookmarks"] else ""
+        info["title"] = ": ".join(s for s in (meta.get("title", ""), first) if s)
+        part.set_metadata(info)
+        save(part, out)
+    with pymupdf.open(out) as new:
+        bad = next((k for k in range(len(new))
+                    if _page_check(new, k) != _page_check(doc, a + k)), None)
+    if bad is not None:
+        out.unlink(missing_ok=True)
+        raise FinishError(f"{out.name}: page {bad + 1} (source p. {a + bad + 1}) differs from "
+                          "the source in text or images; that file was removed")
+    p["output"], p["size"] = str(out), out.stat().st_size

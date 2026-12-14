@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""gpdf-cli finishing steps: strip-text, set-metadata, toc-bookmarks."""
+"""gpdf-cli finishing steps: strip-text, set-metadata, toc-bookmarks, split-chapters."""
 
 import hashlib
 import io
@@ -280,3 +280,121 @@ def test_cli_toc_bookmarks(tmp_path, capsys):
     spec.write_text("1|1|Variation\n", encoding="utf-8")
     assert cli.main(["toc-bookmarks", str(src), "--spec", str(spec)]) == 0
     assert "check only" in capsys.readouterr().out
+
+
+# --- split-chapters --------------------------------------------------------------------
+
+BOOK_TOC = [[1, "Front", 1], [1, "Chapter 1", 3], [2, "1.1 Start", 3], [2, "1.2 More", 5],
+            [3, "1.2.1 Deep", 5], [2, "1.3 Last", 6], [1, "Chapter 2", 7], [2, "2.1 Only", 8]]
+
+
+@pytest.fixture
+def book(tmp_path):
+    """Ten text pages (an image on p. 5), nested bookmarks, a title and an author."""
+    path = tmp_path / "book.pdf"
+    doc = pymupdf.open()
+    for i in range(10):
+        page = doc.new_page(width=300, height=400)
+        page.insert_text((30, 60), f"Page {i + 1} words", fontsize=11)
+        if i == 4:
+            page.insert_image(pymupdf.Rect(20, 100, 280, 300), stream=png())
+    doc.set_toc(BOOK_TOC)
+    doc.set_metadata({"title": "A Book", "author": "A. Author"})
+    doc.save(path, deflate=True)
+    return path
+
+
+def spec_file(tmp_path, text):
+    path = tmp_path / "parts.txt"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_split_chapters_writes_each_part(book, tmp_path):
+    before = sha(book)
+    spec = spec_file(tmp_path, "# Book\nfront.pdf|1-2\nch1.pdf | 3-6\nch2.pdf|7-9\n")
+    res = finish.split_chapters(book, spec, tmp_path / "parts")
+    assert sha(book) == before
+    assert [p["pages"] for p in res["parts"]] == [2, 4, 3] and res["total_pages"] == 9
+    assert res["left_out"] == [10] and res["overlap"] == []
+    with pymupdf.open(book) as src, pymupdf.open(tmp_path / "parts" / "ch1.pdf") as ch1:
+        assert [p.get_text() for p in ch1] == [src[i].get_text() for i in range(2, 6)]
+        assert finish.decoded_images(ch1)[2] == finish.decoded_images(src)[4] != []
+        assert ch1.get_toc() == [[1, "Chapter 1", 1], [2, "1.1 Start", 1],
+                                 [2, "1.2 More", 3], [3, "1.2.1 Deep", 3], [2, "1.3 Last", 4]]
+        assert ch1.metadata["title"] == "A Book: Chapter 1"
+        assert ch1.metadata["author"] == "A. Author"
+    assert res["parts"][0]["start"] == "Page 1 words"
+    assert res["parts"][1]["size"] == (tmp_path / "parts" / "ch1.pdf").stat().st_size
+
+
+def test_part_toc_moves_up_a_bookmark_whose_parent_is_outside():
+    assert finish.part_toc(BOOK_TOC, 4, 6) == [[1, "1.2 More", 2], [2, "1.2.1 Deep", 2],
+                                               [1, "1.3 Last", 3]]     # 1.3 stays a sibling
+    assert finish.part_toc(BOOK_TOC, 8, 10) == [[1, "2.1 Only", 1]]
+    assert finish.part_toc(BOOK_TOC + [[1, "No target", -1]], 10, 10) == []
+
+
+def test_split_chapters_reports_overlap_and_checks_without_writing(book, tmp_path):
+    spec = spec_file(tmp_path, "a.pdf|1-5\nb.pdf|5-10\n")
+    res = finish.split_chapters(book, spec)
+    assert res["overlap"] == [5] and res["left_out"] == [] and not res["written"]
+    assert "output" not in res["parts"][0] and res["parts"][1]["start"] == "Page 5 words"
+    assert finish.page_ranges([1, 2, 3, 7, 9, 10]) == "1-3, 7, 9-10"
+
+
+@pytest.mark.parametrize("text, msg", [
+    ("a.pdf 1-3\n", "expected name.pdf"),
+    ("a.pdf|x-3\n", "expected name.pdf"),
+    ("a.pdf|1-3|x\n", "expected name.pdf"),
+    ("a.pdf|5-11\n", "outside 1-10"),
+    ("a.pdf|4-3\n", "outside 1-10"),
+    ("../a.pdf|1-3\n", "plain .pdf"),
+    ("a.txt|1-3\n", "plain .pdf"),
+    ("a.pdf|1-3\nA.PDF|4-5\n", "named twice"),
+    ("# nothing\n", "no parts"),
+])
+def test_split_spec_errors(text, msg):
+    with pytest.raises(finish.FinishError, match=msg):
+        finish.parse_split_spec(text, 10)
+
+
+def test_split_chapters_refusals(book, tmp_path):
+    out = tmp_path / "parts"
+    out.mkdir()
+    (out / "b.pdf").write_bytes(b"old")
+    spec = spec_file(tmp_path, "a.pdf|1-2\nb.pdf|3-4\n")
+    with pytest.raises(finish.FinishError, match="already exists"):
+        finish.split_chapters(book, spec, out)
+    assert not (out / "a.pdf").exists()                     # all checked before any write
+    finish.split_chapters(book, spec, out, force=True)
+    assert (out / "b.pdf").read_bytes() != b"old"
+    with pytest.raises(finish.FinishError, match="is the source"):
+        finish.split_chapters(book, spec_file(tmp_path, "book.pdf|1-2\n"), tmp_path,
+                              force=True)
+
+
+def test_split_chapters_removes_a_file_that_differs(book, tmp_path, monkeypatch):
+    real_save = finish.save
+
+    def bad_save(doc, out):
+        doc[1].insert_text((30, 90), "extra", fontsize=11)
+        real_save(doc, out)
+
+    monkeypatch.setattr(finish, "save", bad_save)
+    with pytest.raises(finish.FinishError, match="page 2 .source p. 4. differs"):
+        finish.split_chapters(book, spec_file(tmp_path, "ch.pdf|3-5\n"), tmp_path / "o")
+    assert not (tmp_path / "o" / "ch.pdf").exists()
+
+
+def test_cli_split_chapters(book, tmp_path, capsys):
+    spec = spec_file(tmp_path, "front.pdf|1-2\nch1.pdf|3-6\n")
+    out = tmp_path / "parts"
+    assert cli.main(["split-chapters", str(book), "--spec", str(spec)]) == 0
+    text = capsys.readouterr().out
+    assert "check only" in text and "left out: 7-10" in text and not out.exists()
+    assert cli.main(["split-chapters", str(book), "--spec", str(spec), "-o", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "6 pages in 2 files" in text and "ch1.pdf" in text and "KB" in text
+    assert cli.main(["split-chapters", str(book), "--spec", str(spec), "-o", str(out)]) == 1
+    assert "already exists" in capsys.readouterr().err

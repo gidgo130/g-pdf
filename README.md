@@ -175,7 +175,7 @@ a page, that page is left without text and the command exits with code 2.
 
 ## Book prep: finishing a PDF
 
-Four commands finish a searchable PDF. Each writes a new file and never changes
+Five commands finish a searchable PDF. Each writes new files and never changes
 the source:
 
 ```powershell
@@ -183,6 +183,7 @@ gpdf-cli strip-text book.pdf -o stripped.pdf --pages 6-8,44   # drop a poor OCR 
 gpdf-cli fix-sideways book.pdf -o upright.pdf --pages 32,162-164 --lang eng
 gpdf-cli toc-bookmarks book.pdf --spec toc.txt -o marked.pdf --report toc.json
 gpdf-cli set-metadata marked.pdf -o final.pdf --title "Title" --author "A. Smith; B. Jones"
+gpdf-cli split-chapters final.pdf --spec chapters.txt -o chapters
 ```
 
 - **`strip-text`** removes the text layer of the pages you choose. `with-text`
@@ -204,6 +205,12 @@ gpdf-cli set-metadata marked.pdf -o final.pdf --title "Title" --author "A. Smith
 - **`set-metadata`** sets the document information (title, author, subject,
   keywords, creator, producer). `--clear-dates` removes the creation and
   modification dates. The pages are not touched.
+- **`split-chapters`** writes one PDF per line of a spec, `name.pdf|from-to`
+  (file pages, e.g. `ch01.pdf|25-66`). Each file keeps its pages as they are,
+  text layer included, and gets the bookmarks on those pages and the source's
+  document information. Every page's text and images are checked against the
+  source. Pages in no range, and in more than one, are listed. Without `-o` it
+  only checks, showing the first lines of each range's first page.
 
 ## Book prep from the window
 
