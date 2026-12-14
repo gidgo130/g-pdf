@@ -447,20 +447,61 @@ def _page_check(doc, i):
                              for x, *_ in page.get_images(full=True)]
 
 
-def split_chapters(src, spec, out_dir=None, force=False) -> dict:
-    """One PDF in ``out_dir`` per part of ``spec`` (a file, see parse_split_spec): the
-    pages as they are, the bookmarks in the range (part_toc) and the source's document
-    info, the title followed by the part's first bookmark. Every page's text and decoded
-    images are checked against the source; a file that fails is removed. Without
-    ``out_dir``, check only: nothing is written."""
+def _slug(title) -> str:
+    s = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+    if len(s) > 50:                                     # cut at a word boundary
+        cut = s[:51].rsplit("-", 1)[0]
+        s = cut if len(cut) <= 50 else s[:50]
+    return s or "part"
+
+
+def bookmark_parts(toc, count, level=1) -> list[dict]:
+    """Parts from the bookmarks: each one at ``level`` or above (1 = top) starts a part,
+    which runs to the page before the next start (the last to the end). Several on one
+    page start one part, named after the first. Names: NN-title.pdf, in page order."""
+    starts = {}
+    for lvl, title, page, *_ in toc:
+        if lvl <= level and 1 <= page <= count:
+            starts.setdefault(page, title)
+    if not starts:
+        raise FinishError(f"no bookmark at level {level} or above points at a page")
+    pages = sorted(starts)
+    width = max(2, len(str(len(pages))))
+    return [{"line": None, "name": f"{k + 1:0{width}d}-{_slug(starts[a])}.pdf", "from": a,
+             "to": pages[k + 1] - 1 if k + 1 < len(pages) else count}
+            for k, a in enumerate(pages)]
+
+
+def split_chapters(src, spec=None, out_dir=None, force=False, level=None,
+                   write_spec=None) -> dict:
+    """One PDF in ``out_dir`` per part of ``spec`` (a file, see parse_split_spec) or, with
+    ``level``, of the bookmarks (bookmark_parts): the pages as they are, the bookmarks in
+    the range (part_toc) and the source's document info, the title followed by the part's
+    first bookmark. Every page's text and decoded images are checked against the source;
+    a file that fails is removed. Without ``out_dir``, check only: nothing is written but
+    ``write_spec``, the parts as a spec file to edit and pass back as ``spec``."""
     src = Path(src)
-    try:
-        text = Path(spec).read_text(encoding="utf-8")
-    except OSError as e:
-        raise FinishError(f"cannot read the spec: {e}") from None
+    if (spec is None) == (level is None):
+        raise FinishError("give either a spec or a bookmark level")
+    if write_spec is not None and Path(write_spec).exists() and not force:
+        raise FinishError(f"{write_spec} already exists (pass --force to replace it)")
+    text = None
+    if spec is not None:
+        try:
+            text = Path(spec).read_text(encoding="utf-8")
+        except OSError as e:
+            raise FinishError(f"cannot read the spec: {e}") from None
     doc = open_pdf(src)
     try:
-        parts = parse_split_spec(text, len(doc))
+        parts = (parse_split_spec(text, len(doc)) if text is not None
+                 else bookmark_parts(doc.get_toc(simple=True), len(doc), level or 1))
+        if write_spec is not None:
+            how = f"the bookmarks (level {level})" if spec is None else Path(spec).name
+            Path(write_spec).write_text(
+                f"# {src.name}: parts from {how}; edit, then split-chapters --spec\n"
+                + "".join(f"{p['name']}|{p['from']}-{p['to']}\n" for p in parts),
+                encoding="utf-8")
         if out_dir is not None:
             for p in parts:
                 check_output(src, Path(out_dir) / p["name"], force)

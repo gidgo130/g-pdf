@@ -59,9 +59,10 @@
     gpdf-cli toc-bookmarks IN --spec FILE [-o OUT] [--report FILE]
                                                     # bookmarks from a printed contents,
                                                     # each checked against its page
-    gpdf-cli split-chapters IN --spec FILE [-o OUTDIR]
-                                                    # one PDF per page range (name.pdf|25-66),
-                                                    # with its bookmarks; text layer kept
+    gpdf-cli split-chapters IN --spec FILE|--from-bookmarks [--level N] [--write-spec FILE]
+                        [-o OUTDIR]                 # one PDF per page range (name.pdf|25-66)
+                                                    # or per bookmark, with its bookmarks;
+                                                    # text layer kept
     gpdf-cli fix-sideways IN -o OUT --pages RANGE --lang L [--turn 90|180|270] [--tesseract PATH]
                                                     # turn sideways scans upright where
                                                     # Tesseract reads them better; new OCR
@@ -744,7 +745,9 @@ def build_parser() -> argparse.ArgumentParser:
     sc = sub.add_parser("split-chapters", help="one PDF per chapter, from a list of page ranges",
                         description="Write one PDF into OUTDIR per spec line `name.pdf|from-to` "
                                     "(1-based file pages, e.g. ch01.pdf|25-66; # lines are "
-                                    "comments). Each file gets its pages as they are (text "
+                                    "comments), or, with --from-bookmarks, per top-level "
+                                    "bookmark (--write-spec saves those ranges as a spec to "
+                                    "edit, e.g. to merge the front matter). Each file gets its pages as they are (text "
                                     "layer kept, lossless save), the bookmarks on those pages "
                                     "moved to their new page numbers, and the source's "
                                     "document info, the title followed by the first bookmark. "
@@ -753,8 +756,16 @@ def build_parser() -> argparse.ArgumentParser:
                                     "are listed. Without -o, check only: each range's page "
                                     "count and the first lines of its first page.")
     sc.add_argument("input", metavar="IN", type=Path, help="the PDF")
-    sc.add_argument("--spec", metavar="FILE", type=Path, required=True,
-                    help="the page ranges (UTF-8 text)")
+    how = sc.add_mutually_exclusive_group(required=True)
+    how.add_argument("--spec", metavar="FILE", type=Path, help="the page ranges (UTF-8 text)")
+    how.add_argument("--from-bookmarks", action="store_true",
+                     help="one file per top-level bookmark, to the page before the next "
+                          "(pages before the first are left out); names NN-title.pdf")
+    sc.add_argument("--level", type=int, metavar="N",
+                    help="with --from-bookmarks: also split at bookmarks down to level N "
+                         "(default 1, the top level)")
+    sc.add_argument("--write-spec", metavar="FILE", type=Path,
+                    help="also write the ranges as a spec to edit and pass back with --spec")
     sc.add_argument("-o", "--out", metavar="OUTDIR", type=Path,
                     help="the folder for the new PDFs (made if missing); without it, check only")
     sc.add_argument("--force", action="store_true", help="replace existing files in OUTDIR")
@@ -1070,7 +1081,11 @@ def _toc_bookmarks(args, finish) -> int:
 
 
 def _split_chapters(args, finish) -> int:
-    res = finish.split_chapters(args.input, args.spec, args.out, force=args.force)
+    if args.level is not None and (not args.from_bookmarks or args.level < 1):
+        raise finish.FinishError("--level N (1 or more) goes with --from-bookmarks")
+    level = (args.level or 1) if args.from_bookmarks else None
+    res = finish.split_chapters(args.input, args.spec, args.out, force=args.force,
+                                level=level, write_spec=args.write_spec)
     width = max(len(p["name"]) for p in res["parts"])
     for p in res["parts"]:
         size = p.get("size")
@@ -1082,7 +1097,9 @@ def _split_chapters(args, finish) -> int:
           f"{finish.page_ranges(res['left_out']) or 'none'}"
           + (f"; in more than one file: {finish.page_ranges(res['overlap'])}"
              if res["overlap"] else ""))
-    print(f"wrote {args.out}" if res["written"] else "check only (no -o): nothing written")
+    if args.write_spec:
+        print(f"wrote the spec {args.write_spec}")
+    print(f"wrote {args.out}" if res["written"] else "check only (no -o): no PDF written")
     return EXIT_OK
 
 

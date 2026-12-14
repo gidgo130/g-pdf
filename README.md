@@ -211,6 +211,10 @@ gpdf-cli split-chapters final.pdf --spec chapters.txt -o chapters
   document information. Every page's text and images are checked against the
   source. Pages in no range, and in more than one, are listed. Without `-o` it
   only checks, showing the first lines of each range's first page.
+  `--from-bookmarks` (in place of `--spec`) starts a file at each top-level
+  bookmark (`--level 2` also at the next level down), named `NN-title.pdf`.
+  `--write-spec FILE` saves those ranges as a spec: edit it (merge the front
+  matter, drop the covers) and run again with `--spec`.
 
 ## Book prep from the window
 

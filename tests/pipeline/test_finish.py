@@ -398,3 +398,51 @@ def test_cli_split_chapters(book, tmp_path, capsys):
     assert "6 pages in 2 files" in text and "ch1.pdf" in text and "KB" in text
     assert cli.main(["split-chapters", str(book), "--spec", str(spec), "-o", str(out)]) == 1
     assert "already exists" in capsys.readouterr().err
+
+
+def test_bookmark_parts():
+    names = lambda parts: [(p["name"], p["from"], p["to"]) for p in parts]  # noqa: E731
+    assert names(finish.bookmark_parts(BOOK_TOC, 10)) == [
+        ("01-front.pdf", 1, 2), ("02-chapter-1.pdf", 3, 6), ("03-chapter-2.pdf", 7, 10)]
+    assert names(finish.bookmark_parts(BOOK_TOC, 10, level=2)) == [   # 1.1 shares p. 3
+        ("01-front.pdf", 1, 2), ("02-chapter-1.pdf", 3, 4), ("03-1-2-more.pdf", 5, 5),
+        ("04-1-3-last.pdf", 6, 6), ("05-chapter-2.pdf", 7, 7), ("06-2-1-only.pdf", 8, 10)]
+    odd = [[1, "Later: Part B", 5], [1, "Ünïcode A", 3], [1, "No target", -1], [1, "***", 9]]
+    assert names(finish.bookmark_parts(odd, 10)) == [
+        ("01-unicode-a.pdf", 3, 4), ("02-later-part-b.pdf", 5, 8), ("03-part.pdf", 9, 10)]
+    with pytest.raises(finish.FinishError, match="no bookmark at level 1"):
+        finish.bookmark_parts([[1, "No target", -1]], 10)
+    long = "Chapter 2: Process Units and Degrees of Freedom Analysis"     # cut between words
+    assert finish._slug(long) == "chapter-2-process-units-and-degrees-of-freedom"
+    assert finish._slug("x" * 60) == "x" * 50
+
+
+def test_split_chapters_from_bookmarks_writes_an_editable_spec(book, tmp_path):
+    spec = tmp_path / "parts.txt"
+    res = finish.split_chapters(book, level=1, out_dir=tmp_path / "o", write_spec=spec)
+    assert sorted(f.name for f in (tmp_path / "o").iterdir()) == [
+        "01-front.pdf", "02-chapter-1.pdf", "03-chapter-2.pdf"]
+    assert res["total_pages"] == 10 and res["left_out"] == []
+    again = finish.split_chapters(book, spec)                       # the spec reads back
+    assert [(p["name"], p["from"], p["to"]) for p in again["parts"]] == \
+        [(p["name"], p["from"], p["to"]) for p in res["parts"]]
+    with pytest.raises(finish.FinishError, match="already exists"):
+        finish.split_chapters(book, level=1, write_spec=spec)
+    with pytest.raises(finish.FinishError, match="either a spec or a bookmark level"):
+        finish.split_chapters(book, spec, level=1)
+    with pytest.raises(finish.FinishError, match="either a spec or a bookmark level"):
+        finish.split_chapters(book)
+
+
+def test_cli_split_chapters_from_bookmarks(book, tmp_path, capsys):
+    spec = tmp_path / "parts.txt"
+    assert cli.main(["split-chapters", str(book), "--from-bookmarks", "--level", "2",
+                     "--write-spec", str(spec)]) == 0
+    text = capsys.readouterr().out
+    assert "06-2-1-only.pdf" in text and "10 pages in 6 files" in text
+    assert "wrote the spec" in text and "no PDF written" in text and spec.exists()
+    assert cli.main(["split-chapters", str(book), "--spec", str(spec), "--level", "2"]) == 1
+    assert "--level N (1 or more) goes with --from-bookmarks" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as e:                        # argparse: one or the other
+        cli.main(["split-chapters", str(book), "--spec", str(spec), "--from-bookmarks"])
+    assert e.value.code == 1
