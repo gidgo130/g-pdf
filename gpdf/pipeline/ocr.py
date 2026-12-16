@@ -365,13 +365,15 @@ def ocr_pages(doc, selected, tess, langs, jobs, progress=None, skip=has_text,
     return results
 
 
-def save(doc, out):
+def save(doc, out, garbage=4):
     """Save ``doc`` to ``out`` via a temporary file in its folder: garbage-collected,
-    deflated, reopened and checked before it replaces ``out``."""
+    deflated, reopened and checked before it replaces ``out``. ``garbage`` 3 or more also
+    merges identical objects, which breaks a book whose identical layer dicts differ in
+    ON/OFF state; 2 only drops unused ones."""
     fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=".gpdf-", suffix=".tmp")
     os.close(fd)
     try:
-        doc.save(tmp, garbage=4, deflate=True)
+        doc.save(tmp, garbage=garbage, deflate=True)
         _verify(tmp, len(doc))
         os.replace(tmp, out)
         tmp = None

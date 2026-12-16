@@ -377,9 +377,9 @@ def test_split_chapters_refusals(book, tmp_path):
 def test_split_chapters_removes_a_file_that_differs(book, tmp_path, monkeypatch):
     real_save = finish.save
 
-    def bad_save(doc, out):
+    def bad_save(doc, out, **kw):
         doc[1].insert_text((30, 90), "extra", fontsize=11)
-        real_save(doc, out)
+        real_save(doc, out, **kw)
 
     monkeypatch.setattr(finish, "save", bad_save)
     with pytest.raises(finish.FinishError, match="page 2 .source p. 4. differs"):
@@ -466,6 +466,23 @@ def layered_pdf(path, tagged=False):
     return path
 
 
+def pixels(page):
+    return page.get_pixmap(dpi=72).samples
+
+
+def test_split_chapters_keeps_layer_states(tmp_path):
+    """insert_pdf dropped /OCProperties (the OFF highlight showed) and a garbage=3+ save
+    merged the two identical layer dicts (the ON panel vanished)."""
+    src = layered_pdf(tmp_path / "src.pdf")
+    finish.split_chapters(src, spec_file(tmp_path, "a.pdf|1-2\nb.pdf|2-3\n"), tmp_path / "o")
+    with pymupdf.open(src) as s:
+        for name, first in (("a.pdf", 0), ("b.pdf", 1)):
+            with pymupdf.open(tmp_path / "o" / name) as part:
+                assert len(part) == 2
+                for k in range(2):
+                    assert pixels(part[k]) == pixels(s[first + k]), (name, k)
+
+
 def test_split_chapters_check_catches_a_lost_layer_state(tmp_path, monkeypatch):
     real_save = finish.save
 
@@ -478,6 +495,18 @@ def test_split_chapters_check_catches_a_lost_layer_state(tmp_path, monkeypatch):
     with pytest.raises(finish.FinishError, match="page 1 .source p. 2. differs"):
         finish.split_chapters(src, spec_file(tmp_path, "ch.pdf|2-3\n"), tmp_path / "o")
     assert not (tmp_path / "o" / "ch.pdf").exists()
+
+
+def test_split_chapters_tagged_pages(tmp_path):
+    """The structure tree is dropped (it made a 33-page part 110 MB); its ActualText soft
+    hyphens then extract as the "-" the page draws, which the check must accept."""
+    src = layered_pdf(tmp_path / "src.pdf", tagged=True)
+    with pymupdf.open(src) as s:
+        assert "hy\xad" in s[2].get_text()
+    finish.split_chapters(src, spec_file(tmp_path, "ch.pdf|2-3\n"), tmp_path / "o")
+    with pymupdf.open(tmp_path / "o" / "ch.pdf") as part:
+        assert part.xref_get_key(part.pdf_catalog(), "StructTreeRoot") == ("null", "null")
+        assert "hy-" in part[1].get_text()
 
 
 def test_cli_split_chapters_from_bookmarks(book, tmp_path, capsys):

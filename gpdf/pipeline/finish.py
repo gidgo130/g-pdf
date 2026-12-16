@@ -19,6 +19,7 @@ import unicodedata
 from pathlib import Path
 
 import pymupdf
+from pymupdf import mupdf
 
 from gpdf.pipeline.ocr import OcrError, parse_pages, save
 from gpdf.pipeline.split import same_file
@@ -535,15 +536,21 @@ def split_chapters(src, spec=None, out_dir=None, force=False, level=None,
 
 
 def _write_part(doc, meta, p, out) -> None:
+    """Rearrange a fresh copy of the source down to the part's pages (``doc`` stays whole
+    for the check). Unlike insert_pdf this keeps the layers' /OCProperties (default-OFF
+    layers stay hidden); the structure tree is dropped (kept, a 33-page part of a tagged
+    textbook was 110 MB). garbage=2: see ocr.save."""
     a = p["from"] - 1
-    with pymupdf.open() as part:
-        part.insert_pdf(doc, from_page=a, to_page=p["to"] - 1)
+    with pymupdf.open(doc.name) as part:
+        mupdf.pdf_rearrange_pages2(pymupdf._as_pdf_document(part), list(range(a, p["to"])),
+                                   mupdf.PDF_CLEAN_STRUCTURE_DROP)
+        part._reset_page_refs()
         part.set_toc(p["bookmarks"])
         info = {k: v for k, v in meta.items() if k in META_FIELDS + ("creationDate", "modDate")}
         first = p["bookmarks"][0][1] if p["bookmarks"] else ""
         info["title"] = ": ".join(s for s in (meta.get("title", ""), first) if s)
         part.set_metadata(info)
-        save(part, out)
+        save(part, out, garbage=2)
     with pymupdf.open(out) as new:
         bad = next((k for k in range(len(new))
                     if _page_check(new, k) != _page_check(doc, a + k)), None)
