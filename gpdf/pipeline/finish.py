@@ -440,11 +440,18 @@ def part_toc(toc, a, b) -> list[list]:
     return out
 
 
+_DRAWN_TEXT = pymupdf.TEXTFLAGS_TEXT | pymupdf.TEXT_IGNORE_ACTUALTEXT
+
+
 def _page_check(doc, i):
-    """Page ``i``'s text and the sha256 of each decoded image it draws."""
+    """Page ``i``'s text as drawn (ActualText ignored: a tagged book's structure tree
+    turns a drawn "-" into a soft hyphen, and parts drop that tree), the sha256 of each
+    decoded image it draws and of its 72 dpi render (which shows a layer turned on or off)."""
     page = doc[i]
-    return page.get_text(), [hashlib.sha256(doc.xref_stream(x) or b"").hexdigest()
-                             for x, *_ in page.get_images(full=True)]
+    return (page.get_text(flags=_DRAWN_TEXT),
+            [hashlib.sha256(doc.xref_stream(x) or b"").hexdigest()
+             for x, *_ in page.get_images(full=True)],
+            hashlib.sha256(page.get_pixmap(dpi=72).samples).hexdigest())
 
 
 def _slug(title) -> str:
@@ -543,5 +550,5 @@ def _write_part(doc, meta, p, out) -> None:
     if bad is not None:
         out.unlink(missing_ok=True)
         raise FinishError(f"{out.name}: page {bad + 1} (source p. {a + bad + 1}) differs from "
-                          "the source in text or images; that file was removed")
+                          "the source in text, images or rendering; that file was removed")
     p["output"], p["size"] = str(out), out.stat().st_size

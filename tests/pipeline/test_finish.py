@@ -434,6 +434,52 @@ def test_split_chapters_from_bookmarks_writes_an_editable_spec(book, tmp_path):
         finish.split_chapters(book)
 
 
+def layered_pdf(path, tagged=False):
+    """Three pages, each with a grey panel in an ON layer and a yellow highlight in an OFF
+    layer; the two layers' dictionaries are identical (as in McGraw-Hill InDesign books,
+    where many files' "Shade" layers look alike). ``tagged``: page 3's text is in the
+    structure tree, whose ActualText ends in a soft hyphen where the page draws "-"."""
+    doc = pymupdf.open()
+    on, off = doc.add_ocg("Shade", on=True), doc.add_ocg("Shade", on=False)
+    assert doc.xref_object(on) == doc.xref_object(off)
+    for i in range(3):
+        page = doc.new_page(width=200, height=200)
+        page.draw_rect(pymupdf.Rect(10, 10, 100, 100), color=None, fill=(0.8, 0.8, 0.8), oc=on)
+        page.draw_rect(pymupdf.Rect(50, 50, 150, 150), color=None, fill=(1, 1, 0), oc=off)
+        page.insert_text((20, 180), f"Page {i + 1} hy-", fontsize=11)
+    if tagged:
+        page = doc[2]
+        cx = page.get_contents()[-1]
+        doc.update_stream(cx, doc.xref_stream(cx).replace(b"BT", b"/P <</MCID 0>> BDC BT", 1)
+                          .replace(b"ET", b"ET EMC", 1))
+        root, elem, parents = doc.get_new_xref(), doc.get_new_xref(), doc.get_new_xref()
+        actual = "<FEFF" + "Page 3 hy\xad".encode("utf-16-be").hex().upper() + ">"
+        doc.update_object(elem, f"<</Type/StructElem/S/P/P {root} 0 R/Pg {page.xref} 0 R"
+                                f"/K 0/ActualText{actual}>>")
+        doc.update_object(parents, f"<</Nums[0[{elem} 0 R]]>>")
+        doc.update_object(root, f"<</Type/StructTreeRoot/K[{elem} 0 R]/ParentTree {parents} 0 R>>")
+        doc.xref_set_key(doc.pdf_catalog(), "StructTreeRoot", f"{root} 0 R")
+        doc.xref_set_key(doc.pdf_catalog(), "MarkInfo", "<</Marked true>>")
+        doc.xref_set_key(page.xref, "StructParents", "0")
+    doc.set_toc([[1, "One", 1], [1, "Two", 2], [1, "Three", 3]])
+    doc.save(path)
+    return path
+
+
+def test_split_chapters_check_catches_a_lost_layer_state(tmp_path, monkeypatch):
+    real_save = finish.save
+
+    def bad_save(doc, out, **kw):                           # the old insert_pdf loss
+        doc.xref_set_key(doc.pdf_catalog(), "OCProperties", "null")
+        real_save(doc, out, **kw)
+
+    monkeypatch.setattr(finish, "save", bad_save)
+    src = layered_pdf(tmp_path / "src.pdf")
+    with pytest.raises(finish.FinishError, match="page 1 .source p. 2. differs"):
+        finish.split_chapters(src, spec_file(tmp_path, "ch.pdf|2-3\n"), tmp_path / "o")
+    assert not (tmp_path / "o" / "ch.pdf").exists()
+
+
 def test_cli_split_chapters_from_bookmarks(book, tmp_path, capsys):
     spec = tmp_path / "parts.txt"
     assert cli.main(["split-chapters", str(book), "--from-bookmarks", "--level", "2",
