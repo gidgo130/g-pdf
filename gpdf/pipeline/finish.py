@@ -484,10 +484,10 @@ def bookmark_parts(toc, count, level=1) -> list[dict]:
 def split_chapters(src, spec=None, out_dir=None, force=False, level=None,
                    write_spec=None) -> dict:
     """One PDF in ``out_dir`` per part of ``spec`` (a file, see parse_split_spec) or, with
-    ``level``, of the bookmarks (bookmark_parts): the pages as they are, the bookmarks in
-    the range (part_toc) and the source's document info, the title followed by the part's
-    first bookmark. Every page's text and decoded images are checked against the source;
-    a file that fails is removed. Without ``out_dir``, check only: nothing is written but
+    ``level``, of the bookmarks (bookmark_parts): the pages as they are (layers kept,
+    structure tree dropped), the bookmarks in the range (part_toc) and empty document info
+    and XMP. Every page's drawn text, decoded images and render are checked against the
+    source; a file that fails is removed. Without ``out_dir``, check only: nothing is written but
     ``write_spec``, the parts as a spec file to edit and pass back as ``spec``."""
     src = Path(src)
     if (spec is None) == (level is None):
@@ -513,7 +513,7 @@ def split_chapters(src, spec=None, out_dir=None, force=False, level=None,
         if out_dir is not None:
             for p in parts:
                 check_output(src, Path(out_dir) / p["name"], force)
-        toc, meta = doc.get_toc(simple=True), doc.metadata or {}
+        toc = doc.get_toc(simple=True)
         for p in parts:
             p["pages"] = p["to"] - p["from"] + 1
             p["bookmarks"] = part_toc(toc, p["from"], p["to"])
@@ -522,7 +522,7 @@ def split_chapters(src, spec=None, out_dir=None, force=False, level=None,
         if out_dir is not None:
             Path(out_dir).mkdir(parents=True, exist_ok=True)
             for p in parts:
-                _write_part(doc, meta, p, Path(out_dir) / p["name"])
+                _write_part(doc, p, Path(out_dir) / p["name"])
         hits = [0] * len(doc)
         for p in parts:
             for i in range(p["from"] - 1, p["to"]):
@@ -535,21 +535,21 @@ def split_chapters(src, spec=None, out_dir=None, force=False, level=None,
             "written": out_dir is not None}
 
 
-def _write_part(doc, meta, p, out) -> None:
+def _write_part(doc, p, out) -> None:
     """Rearrange a fresh copy of the source down to the part's pages (``doc`` stays whole
     for the check). Unlike insert_pdf this keeps the layers' /OCProperties (default-OFF
     layers stay hidden); the structure tree is dropped (kept, a 33-page part of a tagged
-    textbook was 110 MB). garbage=2: see ocr.save."""
+    textbook was 110 MB). The document info and XMP are left empty: a part is not the
+    book, and the source's title, author and dates would describe the whole of it.
+    garbage=2: see ocr.save."""
     a = p["from"] - 1
     with pymupdf.open(doc.name) as part:
         mupdf.pdf_rearrange_pages2(pymupdf._as_pdf_document(part), list(range(a, p["to"])),
                                    mupdf.PDF_CLEAN_STRUCTURE_DROP)
         part._reset_page_refs()
         part.set_toc(p["bookmarks"])
-        info = {k: v for k, v in meta.items() if k in META_FIELDS + ("creationDate", "modDate")}
-        first = p["bookmarks"][0][1] if p["bookmarks"] else ""
-        info["title"] = ": ".join(s for s in (meta.get("title", ""), first) if s)
-        part.set_metadata(info)
+        part.set_metadata({})
+        part.del_xml_metadata()
         save(part, out, garbage=2)
     with pymupdf.open(out) as new:
         bad = next((k for k in range(len(new))

@@ -322,8 +322,7 @@ def test_split_chapters_writes_each_part(book, tmp_path):
         assert finish.decoded_images(ch1)[2] == finish.decoded_images(src)[4] != []
         assert ch1.get_toc() == [[1, "Chapter 1", 1], [2, "1.1 Start", 1],
                                  [2, "1.2 More", 3], [3, "1.2.1 Deep", 3], [2, "1.3 Last", 4]]
-        assert ch1.metadata["title"] == "A Book: Chapter 1"
-        assert ch1.metadata["author"] == "A. Author"
+        assert ch1.metadata["title"] == "" and ch1.metadata["author"] == ""
     assert res["parts"][0]["start"] == "Page 1 words"
     assert res["parts"][1]["size"] == (tmp_path / "parts" / "ch1.pdf").stat().st_size
 
@@ -507,6 +506,23 @@ def test_split_chapters_tagged_pages(tmp_path):
     with pymupdf.open(tmp_path / "o" / "ch.pdf") as part:
         assert part.xref_get_key(part.pdf_catalog(), "StructTreeRoot") == ("null", "null")
         assert "hy-" in part[1].get_text()
+
+
+def test_split_chapters_leaves_the_document_info_empty(book, tmp_path):
+    with pymupdf.open(book) as d:
+        d.set_xml_metadata("<x:xmpmeta xmlns:x='adobe:ns:meta/'>A. Author</x:xmpmeta>")
+        d.set_metadata({**d.metadata, "creationDate": "D:20181123072139",
+                        "modDate": "D:20181123161817"})
+        d.save(tmp_path / "xmp.pdf")
+    finish.split_chapters(tmp_path / "xmp.pdf", spec_file(tmp_path, "ch.pdf|3-6\n"),
+                          tmp_path / "o")
+    with pymupdf.open(tmp_path / "o" / "ch.pdf") as part:
+        assert {k: v for k, v in part.metadata.items() if v and k != "format"} == {}
+        assert part.get_xml_metadata() == ""
+        objects = [part.xref_object(x).encode() + (part.xref_stream(x) or b"")
+                   for x in range(1, part.xref_length())]
+        objects.append(part.pdf_trailer().encode())
+    assert not [o for o in objects if b"A. Author" in o or b"20181123" in o]
 
 
 def test_cli_split_chapters_from_bookmarks(book, tmp_path, capsys):
