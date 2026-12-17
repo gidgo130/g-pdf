@@ -208,12 +208,14 @@ gpdf-cli split-chapters final.pdf --spec chapters.txt -o chapters
 - **`split-chapters`** writes one PDF per line of a spec, `name.pdf|from-to`
   (file pages, e.g. `ch01.pdf|25-66`). Each file keeps its pages as they are,
   text layer and optional-content layers included (hidden layers stay hidden),
-  and gets the bookmarks on those pages. Its document information is left empty
-  (set it with `set-metadata`). A tagged PDF's structure tree is dropped (kept,
-  a 33-page part of a textbook came out at 110 MB); text extracted from a part then shows
-  the hyphens the page draws, where the source's tags gave soft hyphens. Every
-  page's text, images and rendering are checked against the source. Pages in no range, and in more than one, are listed. Without `-o` it
-  only checks, showing the first lines of each range's first page.
+  and gets the bookmarks on those pages. Its document information is only a
+  title, its first bookmark (set the rest with `set-metadata`). A tagged PDF's
+  structure tree is dropped (kept, a 33-page part of a textbook came out at
+  110 MB); text extracted from a part then shows the hyphens the page draws,
+  where the source's tags gave soft hyphens. Every page's text, images and
+  rendering are checked against the source. Pages in no range, and in more
+  than one, are listed. Without `-o` it only checks, showing the first lines
+  of each range's first page.
   `--from-bookmarks` (in place of `--spec`) starts a file at each top-level
   bookmark (`--level 2` also at the next level down), named `NN-title.pdf`.
   `--write-spec FILE` saves those ranges as a spec: edit it (merge the front

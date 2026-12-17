@@ -485,10 +485,11 @@ def split_chapters(src, spec=None, out_dir=None, force=False, level=None,
                    write_spec=None) -> dict:
     """One PDF in ``out_dir`` per part of ``spec`` (a file, see parse_split_spec) or, with
     ``level``, of the bookmarks (bookmark_parts): the pages as they are (layers kept,
-    structure tree dropped), the bookmarks in the range (part_toc) and empty document info
-    and XMP. Every page's drawn text, decoded images and render are checked against the
-    source; a file that fails is removed. Without ``out_dir``, check only: nothing is written but
-    ``write_spec``, the parts as a spec file to edit and pass back as ``spec``."""
+    structure tree dropped), the bookmarks in the range (part_toc), no XMP and no document
+    info but the title: the part's first bookmark. Every page's drawn text, decoded
+    images and render are checked against the source; a file that fails is removed.
+    Without ``out_dir``, check only: nothing is written but ``write_spec``, the parts
+    as a spec file to edit and pass back as ``spec``."""
     src = Path(src)
     if (spec is None) == (level is None):
         raise FinishError("give either a spec or a bookmark level")
@@ -539,8 +540,8 @@ def _write_part(doc, p, out) -> None:
     """Rearrange a fresh copy of the source down to the part's pages (``doc`` stays whole
     for the check). Unlike insert_pdf this keeps the layers' /OCProperties (default-OFF
     layers stay hidden); the structure tree is dropped (kept, a 33-page part of a tagged
-    textbook was 110 MB). The document info and XMP are left empty: a part is not the
-    book, and the source's title, author and dates would describe the whole of it.
+    textbook was 110 MB). The source's document info and XMP describe the whole book, so
+    a part gets none of them: its title is its first bookmark, the rest is left empty.
     garbage=2: see ocr.save."""
     a = p["from"] - 1
     with pymupdf.open(doc.name) as part:
@@ -548,7 +549,9 @@ def _write_part(doc, p, out) -> None:
                                    mupdf.PDF_CLEAN_STRUCTURE_DROP)
         part._reset_page_refs()
         part.set_toc(p["bookmarks"])
-        part.set_metadata({})
+        part.set_metadata({})                   # a partial dict would keep the other fields
+        if p["bookmarks"]:
+            part.set_metadata({"title": p["bookmarks"][0][1]})
         part.del_xml_metadata()
         save(part, out, garbage=2)
     with pymupdf.open(out) as new:
