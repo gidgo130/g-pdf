@@ -433,19 +433,24 @@ def test_split_chapters_from_bookmarks_writes_an_editable_spec(book, tmp_path):
         finish.split_chapters(book)
 
 
-def layered_pdf(path, tagged=False):
+def layered_pdf(path, tagged=False, scan=False):
     """Three pages, each with a grey panel in an ON layer and a yellow highlight in an OFF
     layer; the two layers' dictionaries are identical (as in McGraw-Hill InDesign books,
     where many files' "Shade" layers look alike). ``tagged``: page 3's text is in the
-    structure tree, whose ActualText ends in a soft hyphen where the page draws "-"."""
+    structure tree, whose ActualText ends in a soft hyphen where the page draws "-".
+    ``scan``: each page also draws an image under the layers and its text is invisible
+    (an OCR layer), so strip-text takes it and stripping leaves the render unchanged."""
     doc = pymupdf.open()
     on, off = doc.add_ocg("Shade", on=True), doc.add_ocg("Shade", on=False)
     assert doc.xref_object(on) == doc.xref_object(off)
     for i in range(3):
         page = doc.new_page(width=200, height=200)
+        if scan:
+            page.insert_image(pymupdf.Rect(0, 0, 200, 200), stream=png(200, 200, 230))
         page.draw_rect(pymupdf.Rect(10, 10, 100, 100), color=None, fill=(0.8, 0.8, 0.8), oc=on)
         page.draw_rect(pymupdf.Rect(50, 50, 150, 150), color=None, fill=(1, 1, 0), oc=off)
-        page.insert_text((20, 180), f"Page {i + 1} hy-", fontsize=11)
+        page.insert_text((20, 180), f"Page {i + 1} hy-", fontsize=11,
+                         render_mode=3 if scan else 0)
     if tagged:
         page = doc[2]
         cx = page.get_contents()[-1]
@@ -467,6 +472,40 @@ def layered_pdf(path, tagged=False):
 
 def pixels(page):
     return page.get_pixmap(dpi=72).samples
+
+
+def assert_same_renders(src, out, pages=None):
+    """Each of ``pages`` (0-based; default all) of ``out`` renders as in ``src``."""
+    with pymupdf.open(src) as s, pymupdf.open(out) as o:
+        assert len(o) == len(s)
+        for k in range(len(s)) if pages is None else pages:
+            assert pixels(o[k]) == pixels(s[k]), f"page {k + 1} renders differently"
+
+
+# A garbage=3+ save merges the fixture's two identical layer dicts, so the ON panel
+# vanishes from every page: each command that writes a file must keep them apart.
+
+def test_strip_text_keeps_layer_states(tmp_path):
+    src = layered_pdf(tmp_path / "src.pdf", scan=True)
+    res = finish.strip_text(src, tmp_path / "out.pdf")
+    assert res["pages"] == [1, 2, 3]
+    assert words(tmp_path / "out.pdf") == [0, 0, 0]
+    assert_same_renders(src, tmp_path / "out.pdf")
+
+
+def test_set_metadata_keeps_layer_states(tmp_path):
+    src = layered_pdf(tmp_path / "src.pdf")
+    finish.set_metadata(src, tmp_path / "out.pdf", {"title": "Layers"})
+    assert_same_renders(src, tmp_path / "out.pdf")
+
+
+def test_toc_bookmarks_keeps_layer_states(tmp_path):
+    src = layered_pdf(tmp_path / "src.pdf")
+    spec = tmp_path / "toc.txt"
+    spec.write_text("1|f1|Page 1\n1|f2|Page 2\n", encoding="utf-8")
+    res = finish.toc_bookmarks(src, spec, tmp_path / "out.pdf")
+    assert res["written"]
+    assert_same_renders(src, tmp_path / "out.pdf")
 
 
 def test_split_chapters_keeps_layer_states(tmp_path):

@@ -365,11 +365,16 @@ def ocr_pages(doc, selected, tess, langs, jobs, progress=None, skip=has_text,
     return results
 
 
-def save(doc, out, garbage=4):
+def save(doc, out, garbage=None):
     """Save ``doc`` to ``out`` via a temporary file in its folder: garbage-collected,
     deflated, reopened and checked before it replaces ``out``. ``garbage`` 3 or more also
-    merges identical objects, which breaks a book whose identical layer dicts differ in
-    ON/OFF state; 2 only drops unused ones."""
+    merges identical objects: it turns each page's copy of the OCR font into one, but it
+    breaks a book whose identical layer dicts differ in ON/OFF state (the merged layer
+    takes one state); 2 only drops unused ones. By default 2 for a file with layers
+    (/OCProperties), else 4."""
+    if garbage is None:
+        layers = doc.xref_get_key(doc.pdf_catalog(), "OCProperties")[0] != "null"
+        garbage = 2 if layers else 4
     fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=".gpdf-", suffix=".tmp")
     os.close(fd)
     try:

@@ -248,3 +248,14 @@ def test_temp_files_removed_also_on_error(ocr_book, tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="overlay broke"):
         ocr.ocr_document(ocr_book[0], tmp_path / "p.pdf", LANGS, jobs=2, tess=TESS)
     assert sorted(os.listdir(tmp_path)) == ["o.pdf"]
+
+
+def test_ocr_keeps_layer_states(tmp_path):
+    """A garbage=3+ save merges the layered fixture's two identical layer dicts (the ON
+    panel vanishes). Its pages have text, so OCR skips them: only the save can change them."""
+    from .test_finish import assert_same_renders, layered_pdf
+
+    src = layered_pdf(tmp_path / "src.pdf")
+    report = ocr.ocr_document(src, tmp_path / "out.pdf", LANGS, jobs=1, tess=TESS)
+    assert {p.status for p in report.pages} == {ocr.HAS_TEXT}
+    assert_same_renders(src, tmp_path / "out.pdf")

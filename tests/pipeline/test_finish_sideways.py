@@ -112,3 +112,18 @@ def test_cli_tesseract_option(sideways_book, tmp_path, capsys):
     assert "no-tesseract.exe" in capsys.readouterr().err and not out.exists()
     assert cli.main(["fix-sideways", str(sideways_book), "-o", str(out), "--pages", "1",
                      "--lang", LANG, "--jobs", "1", "--tesseract", TESS.exe]) == 0
+
+
+def test_layer_states_kept(sideways_book, tmp_path):
+    """A garbage=3+ save merges the layered fixture's two identical layer dicts (the ON
+    panel vanishes); the untouched layered pages must render as in the source."""
+    from .test_finish import assert_same_renders, layered_pdf
+
+    src = layered_pdf(tmp_path / "layers.pdf")
+    with pymupdf.open(src) as doc, pymupdf.open(sideways_book) as book:
+        doc.insert_pdf(book, from_page=0, to_page=0)        # p. 4: the sideways scan
+        doc.save(tmp_path / "src.pdf")
+    out = tmp_path / "out.pdf"
+    res = finish.fix_sideways(tmp_path / "src.pdf", out, "4", LANG, tess=TESS, jobs=1)
+    assert res["turned"] == [4]
+    assert_same_renders(tmp_path / "src.pdf", out, pages=range(3))
