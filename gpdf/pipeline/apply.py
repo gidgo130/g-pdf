@@ -318,7 +318,7 @@ def plan(folder, outdir, only=(), force=False) -> list[Item]:
     written = [(rec["id"], files[rec["id"]]["rel"], [Path(rec["output"]).name])
                for rec in catalogue.load_applied(folder)["applied"]
                if rec.get("id") not in ours and rec.get("output")
-               and files.get(rec.get("id"), {}).get("status") == catalogue.PRESENT
+               and catalogue.keeps_output(rec.get("id"), files, decisions)
                and os.path.isfile(rec["output"])
                and catalogue.same_path(Path(rec["output"]).parent, outdir)]
     clashes = catalogue.name_clashes([(it.id, it.rel, [out.name]) for it, out in outs], written)

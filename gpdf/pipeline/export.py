@@ -1186,7 +1186,7 @@ def plan(folder, outdir, only=(), pages=None, force=False) -> list[Item]:
     written = [(id_, files[id_]["rel"], [f"{rec['stem']}{s}" for s in SUFFIXES])
                for id_, rec in _logged(outdir).items()
                if id_ not in ours and rec.get("stem")
-               and files.get(id_, {}).get("status") == catalogue.PRESENT
+               and catalogue.keeps_output(id_, files, decisions)
                and (outdir / f"{rec['stem']}{SUFFIXES[0]}").is_file()]
     clashes = catalogue.name_clashes(
         [(it.id, it.rel, [o.name for o in outs]) for it, outs in wanted], written)
@@ -1243,7 +1243,11 @@ def write_log(outdir, done: list[tuple[Item, dict]], flags: dict) -> Path:
     """OUTDIR/export.json: the tool version and, per entry exported (merged with earlier
     runs), its input file and sha256, the flags used, the counts and the time."""
     path = Path(outdir) / EXPORT_LOG
-    data = {"schema": SCHEMA, "entries": _logged(outdir)}
+    # an entry whose files this run replaced (plan: only an excluded or gone one's) goes
+    ours = {it.stem.casefold(): it.id for it, _ in done}
+    data = {"schema": SCHEMA, "entries": {
+        id_: e for id_, e in _logged(outdir).items()
+        if ours.get(str(e.get("stem", "")).casefold(), id_) == id_}}
     data["tool_version"] = __version__
     data["updated"] = catalogue.now()
     for it, counts in done:

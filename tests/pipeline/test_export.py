@@ -218,3 +218,11 @@ def test_two_entries_with_one_output_name_are_refused(tmp_path, capsys):
     assert set(json.loads((out / "export.json").read_text("utf-8"))["entries"]) == {
         a, files["b/otro.pdf"]["id"]}
     assert run(lay_, "--only", a, "--force") == 0             # redoing the first is fine
+
+    # excluding the first frees its name; its log entry goes with its files
+    dec = json.loads((cat / catalogue.DECISIONS).read_text("utf-8"))
+    dec["files"][a]["action"] = "exclude"
+    (cat / catalogue.DECISIONS).write_text(json.dumps(dec), "utf-8")
+    assert run(lay_, "--only", b, "--force") == 0
+    assert set(json.loads((out / "export.json").read_text("utf-8"))["entries"]) == {
+        b, files["b/otro.pdf"]["id"]}

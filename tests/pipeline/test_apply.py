@@ -423,5 +423,9 @@ def test_two_sources_with_one_output_name_are_refused(tmp_path, tess, capsys):
     assert run(lay_, "--only", files["b/Libro.pdf"]["id"], "--force") == 2
     assert "is also the output name of" in capsys.readouterr().out
     assert (out / "libro_rebuilt.pdf").read_bytes() == first
-    # redoing the first is fine
+    # redoing the first is fine; excluding it frees its name
     assert run(lay_, "--only", files["a/libro.pdf"]["id"], "--force") == 0
+    dec = json.loads((cat / catalogue.DECISIONS).read_text("utf-8"))
+    dec["files"][files["a/libro.pdf"]["id"]]["action"] = "exclude"
+    (cat / catalogue.DECISIONS).write_text(json.dumps(dec), "utf-8")
+    assert run(lay_, "--only", files["b/Libro.pdf"]["id"], "--force") == 0

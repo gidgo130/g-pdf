@@ -314,6 +314,14 @@ def load_applied(folder) -> dict:
     return d
 
 
+def keeps_output(id_, files, decisions) -> bool:
+    """Whether an earlier output of this source is still wanted: the file is there and no
+    confirmed decision excludes it."""
+    d = decisions["files"].get(id_) or {}
+    return (files.get(id_, {}).get("status") == PRESENT
+            and not (d.get("confirmed") and d.get("action") == "exclude"))
+
+
 def name_clashes(wanted, written=()) -> dict:
     """The items of this run that would write a file another source also has: {id: why}.
     ``wanted`` is [(id, rel, file names)] for the run, ``written`` the same for what earlier
@@ -328,7 +336,7 @@ def name_clashes(wanted, written=()) -> dict:
             others = [r for i, r in owners[n.casefold()].items() if i != id_]
             if others:
                 out[id_] = (f"{n} is also the output name of {', '.join(others)}: rename one "
-                            "of the files and survey again")
+                            "of the files and survey again, or exclude one")
                 break
     return out
 
