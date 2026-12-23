@@ -22,7 +22,7 @@ import pytest
 from gpdf.core import document as document_mod
 from gpdf.core import textedit
 from gpdf.core.document import (
-    FileChangedError, PdfDocument, PdfEditError, _ref_array, _stray_pages,
+    FileChangedError, PdfDocument, PdfEditError, PdfOpenError, _ref_array, _stray_pages,
 )
 from gpdf.core.history import Command, History
 
@@ -1271,5 +1271,78 @@ def test_edit_undo_redo_leaves_no_stray_page(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(document_mod.pymupdf, "open", spy)
         doc.save_as(tmp_path / "out.pdf")
         assert opened == []
+    finally:
+        doc.close()
+
+
+# -- K. odd files open, or say why not (#30) ----------------------------------------
+
+
+def _with_dangling(path, where):
+    """Two pages and a form field, with one reference to an object the file doesn't have."""
+    doc = pymupdf.open(_form_pdf(path.with_name("whole.pdf")))
+    gone = f"{doc.xref_length() + 50} 0 R"
+    if where == "Annots":
+        doc.xref_set_key(doc.page_xref(0), "Annots", gone)
+    else:
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", f"<</Fields {gone}>>")
+    return _save_pdf(doc, path)
+
+
+@pytest.mark.parametrize("where", ["Annots", "AcroForm"])
+def test_a_reference_to_a_missing_object_reads_as_nothing(qapp, tmp_path, where):
+    """The PDF rule: such a reference is null. MuPDF opens these files, so g-pdf does."""
+    doc = PdfDocument(_with_dangling(tmp_path / "dangling.pdf", where))
+    try:
+        n = doc.page_count
+        doc.delete_pages([1])
+        doc.save_as(tmp_path / "out.pdf")
+        with pymupdf.open(tmp_path / "out.pdf") as out:
+            assert out.page_count == n - 1 and not out.is_repaired
+    finally:
+        doc.close()
+
+
+def test_any_error_while_opening_is_a_pdf_open_error(qapp, make_pdf, monkeypatch):
+    def boom(raw):
+        raise RuntimeError("code=7: bad xref")
+
+    monkeypatch.setattr(document_mod, "_unplaced_widgets", boom)
+    with pytest.raises(PdfOpenError, match="Could not open sample.pdf: code=7: bad xref"):
+        PdfDocument(make_pdf())
+
+
+# -- L. an owner password's restrictions stay (#31) -----------------------------------
+
+
+@pytest.mark.parametrize("method", ["RC4_40", "RC4_128", "AES_128", "AES_256"])
+@pytest.mark.parametrize("dead", [False, True], ids=["plain", "scrubbed"])
+def test_saving_keeps_an_owner_password(qapp, tmp_path, method, dead):
+    raw = pymupdf.open()
+    for i in range(3):
+        raw.new_page().insert_text((72, 72), f"page {i + 1}")
+    path = tmp_path / "owner.pdf"
+    raw.save(path, encryption=getattr(pymupdf, f"PDF_ENCRYPT_{method}"), owner_pw="owner",
+             user_pw="", permissions=int(pymupdf.PDF_PERM_PRINT))
+    with pymupdf.open(path) as raw:
+        want = raw.metadata["encryption"], raw.permissions
+        assert want[0] and not raw.needs_pass
+    doc = PdfDocument(path)
+    try:
+        doc.rotate_pages([0], 90)
+        textedit.add_text(doc, 1, 72, 120, "note")
+        if dead:
+            doc.delete_pages([2])
+        for _ in range(2):  # the saved file saves again
+            doc.save()
+            with pymupdf.open(path) as saved:
+                assert (saved.metadata["encryption"], saved.permissions) == want
+                assert not saved.needs_pass and not saved.is_repaired
+                assert _texts(saved) == ["page 1", "page 2\nnote", "page 3"][:3 - dead]
+                assert saved.authenticate("owner") & 4  # still the owner's password
+            doc.rotate_pages([0], 90)
+        while doc.undo():
+            pass
+        assert _texts(doc.raw) == ["page 1", "page 2", "page 3"]
     finally:
         doc.close()

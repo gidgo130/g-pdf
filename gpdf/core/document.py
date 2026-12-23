@@ -72,6 +72,15 @@ class PageCopy:
     layers: dict[int, int] = field(default_factory=dict)
 
 
+def _get_object(raw: pymupdf.Document, xref: int) -> str:
+    """``xref_object``, but "null" for an object the file doesn't have or can't
+    load: PDF reads a reference to one as null, MuPDF raises."""
+    try:
+        return raw.xref_object(xref, compressed=True)
+    except Exception:
+        return "null"
+
+
 def annot_xrefs(raw: pymupdf.Document, page_xref: int) -> list[int]:
     """The xrefs in a page's /Annots, read through the xref API (works when
     the Page wrapper is stale). Handles a direct or an indirect array."""
@@ -79,7 +88,7 @@ def annot_xrefs(raw: pymupdf.Document, page_xref: int) -> list[int]:
     if kind == "null":
         return []
     if kind == "xref":  # indirect array: "n 0 R"
-        value = raw.xref_object(int(value.split()[0]), compressed=True)
+        value = _get_object(raw, int(value.split()[0]))
     return [int(n) for n in re.findall(r"(\d+) 0 R", value)]
 
 
@@ -103,7 +112,7 @@ def _ref_array(raw: pymupdf.Document, xref: int, key: str) -> list[int]:
     indirect; [] if there is none. ``key`` may be a path ("AcroForm/Fields")."""
     kind, value = _get_key(raw, xref, key)
     if kind == "xref":  # indirect array: "n 0 R"
-        value = raw.xref_object(int(value.split()[0]), compressed=True)
+        value = _get_object(raw, int(value.split()[0]))
     elif kind != "array":
         return []
     return [int(n) for n in re.findall(r"(\d+) 0 R", value)]
@@ -193,13 +202,21 @@ def _prune_fields(raw: pymupdf.Document, dead: set[int]) -> set[int]:
     return removed
 
 
+def _to_bytes(raw: pymupdf.Document, **options) -> bytes:
+    """``tobytes``, keeping the encryption of a file that opens without a password
+    but restricts printing, copying ... (an owner password; #31). MuPDF reuses the
+    file's own encryption entry, so the owner's password isn't needed. PyMuPDF's
+    default would write the file without either."""
+    return raw.tobytes(encryption=pymupdf.PDF_ENCRYPT_KEEP, **options)
+
+
 def _scrubbed_bytes(
     raw: pymupdf.Document, dead_pages: set[int], dead_widgets: set[int]
 ) -> bytes:
     """``raw`` saved with ``dead_pages`` blanked and ``dead_widgets`` pruned,
     done on a scratch copy so ``raw`` (and with it undo) is untouched.
     ``tobytes(garbage=0)`` keeps object numbers, so the xrefs still match."""
-    scratch = pymupdf.open(stream=raw.tobytes(garbage=0), filetype="pdf")
+    scratch = pymupdf.open(stream=_to_bytes(raw, garbage=0), filetype="pdf")
     try:
         for x in dead_pages:
             scratch.update_object(x, "null")
@@ -212,7 +229,7 @@ def _scrubbed_bytes(
                 keep = [x for x in refs if x not in removed]
                 if keep != refs:
                     _set_ref_array(scratch, *co, keep)
-        return scratch.tobytes(garbage=1, deflate=True)
+        return _to_bytes(scratch, garbage=1, deflate=True)
     finally:
         scratch.close()
 
@@ -367,15 +384,23 @@ class PdfDocument(QObject):
             doc.close()
             raise PdfOpenError(f"{self.path.name} has no pages.")
 
+        self._raw: pymupdf.Document | None = doc
+        self._history = History()
+        self._gen: dict[int, int] = {}  # page xref -> content generation
+        self._page_sizes: tuple[tuple[float, float], ...] = ()
+        try:
+            self._examine(doc)
+        except Exception as exc:  # damage MuPDF only finds when it reads the objects
+            self.close()
+            raise PdfOpenError(f"Could not open {self.path.name}: {exc}") from exc
+
+    def _examine(self, doc: pymupdf.Document) -> None:
+        """The rest of opening: everything that reads the file's objects."""
         # MuPDF rebuilt the xref table; only some repairs lose content (#2).
         self.was_repaired: bool = doc.is_repaired
         self.is_damaged: bool = self.was_repaired and _has_read_errors(doc)
         if self.is_damaged:
             _mend_damaged(doc)  # part of opening: not undoable, not dirty
-        self._raw: pymupdf.Document | None = doc
-        self._history = History()
-        self._gen: dict[int, int] = {}  # page xref -> content generation
-        self._page_sizes: tuple[tuple[float, float], ...] = ()
         self._signed = self._detect_signatures()
         self._recompute_sizes()
         # Objects the file already kept outside the page tree / off every page
@@ -762,7 +787,7 @@ class PdfDocument(QObject):
         if dead_pages or dead_widgets:
             data = _scrubbed_bytes(raw, dead_pages, dead_widgets)
         else:
-            data = raw.tobytes(garbage=1, deflate=True)
+            data = _to_bytes(raw, garbage=1, deflate=True)
         _atomic_write(target, data)
         self.path = target
         self._stamp = _disk_stamp(target)
