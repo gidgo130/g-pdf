@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pymupdf
 
+from gpdf import layers
 from gpdf.pipeline import images, spreads
 from gpdf.pipeline.report import (
     KEEP, SPLIT, UNREVIEWED, Decisions, DecisionsError, Detected, PageDecision, PageResult,
@@ -222,7 +223,7 @@ def _build(doc, src, out, decisions, accept_flagged, progress):
     out_doc = pymupdf.open()
     tmp = None
     try:
-        out_doc.insert_pdf(doc)                # everything, for the pages we keep
+        layers.insert_pages(out_doc, doc)      # everything, for the pages we keep
         originals = []                         # spreads, still in out_doc after their halves
         for i in range(len(doc)):
             pno = i + 2 * len(originals)
@@ -256,7 +257,8 @@ def _build(doc, src, out, decisions, accept_flagged, progress):
 
         fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=".gpdf-", suffix=".tmp")
         os.close(fd)
-        out_doc.save(tmp, garbage=3, deflate=True)
+        # garbage=3 merges layers that look alike, whatever their state: see ocr.save
+        out_doc.save(tmp, garbage=2 if layers.has_layers(out_doc) else 3, deflate=True)
         out_doc.close()
         pages_out = sum(len(r.out_pages) for r in results)
         _verify(tmp, pages_out)

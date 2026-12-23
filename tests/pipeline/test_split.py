@@ -236,3 +236,29 @@ def test_failure_leaves_no_output_and_no_temp_file(book, tmp_path, monkeypatch):
     with pytest.raises(split.SplitError, match="simulated"):
         split.split_document(book[0], tmp_path / "out.pdf")
     assert os.listdir(tmp_path) == []
+
+
+def test_layers_keep_their_state(synth, tmp_path):
+    """Pages kept whole beside a split spread look as in the source, and the halves show no
+    hidden content. The two layers' dictionaries are identical, so a garbage=3 save would
+    merge the hidden one into the shown one."""
+    doc = pymupdf.open()
+    synth.add_one_bit_spread(doc, "spread")
+    on, off = doc.add_ocg("Shade", on=True), doc.add_ocg("Shade", on=False)
+    for i in range(3):
+        page = doc[0] if i == 2 else doc.new_page(width=200, height=300)
+        page.insert_text((20, 180), f"Page {i + 1}", render_mode=3 if i == 2 else 0)
+        if i != 2:
+            page.draw_rect(pymupdf.Rect(10, 10, 90, 90), fill=(0.5, 0.5, 0.5), oc=on)
+        page.draw_rect(pymupdf.Rect(50, 50, 150, 150), fill=(0, 0, 0), oc=off)
+    doc.save(tmp_path / "src.pdf")
+    want = [render(p) for p in pymupdf.open(tmp_path / "src.pdf")]
+    rep = split.split_document(tmp_path / "src.pdf", tmp_path / "out.pdf")
+    assert [p.action for p in rep.pages] == [SPLIT, "keep", "keep"]
+    with pymupdf.open(tmp_path / "out.pdf") as out:
+        got = [render(p) for p in out]
+        assert sorted(o["on"] for o in out.get_ocgs().values()) == [False, True]
+    assert all(np.array_equal(a, b) for a, b in zip(got[2:], want[1:]))
+    halves = np.concatenate([got[0], got[1]], axis=1)
+    assert abs(int(halves[36:104, 36:104].astype(int).mean()) -
+               int(want[0][36:104, 36:104].astype(int).mean())) < 5    # where the square hides

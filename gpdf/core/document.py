@@ -20,12 +20,14 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from dataclasses import dataclass, field
 from typing import Callable, Iterable, Sequence
 
 import pymupdf
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage
 
+from gpdf import layers
 from gpdf.core.commands import (
     DeleteCommand,
     EditPageCommand,
@@ -57,6 +59,17 @@ CONTENT_KEYS = (
     "Contents", "Resources", "MediaBox", "CropBox", "BleedBox", "TrimBox",
     "ArtBox", "Rotate", "UserUnit", "Group",
 )
+
+
+@dataclass
+class PageCopy:
+    """Pages as a small standalone PDF. ``layers`` says which layer of the document it was
+    copied from each layer in it is (xref here: xref there), so putting the pages back into
+    that document uses the layers it has. Empty for pages from anywhere else: their layers
+    are then added as new ones."""
+
+    data: bytes
+    layers: dict[int, int] = field(default_factory=dict)
 
 
 def annot_xrefs(raw: pymupdf.Document, page_xref: int) -> list[int]:
@@ -512,30 +525,35 @@ class PdfDocument(QObject):
             pymupdf.mupdf.ll_pdf_drop_page_tree(pdf.m_internal)
         raw._reset_page_refs()
 
-    def _extract_bytes(self, indices: Sequence[int]) -> bytes:
+    def _copy_pages(self, indices: Sequence[int]) -> PageCopy:
         """A standalone PDF holding just these pages (ascending index order)."""
         out = pymupdf.open()
         try:
+            ours: dict[int, int] = {}  # layer here -> layer in the copy
             for a, b in _ranges(sorted(indices)):
-                out.insert_pdf(self.raw, from_page=a, to_page=b)
-            return out.tobytes(garbage=0)
+                ours |= layers.insert_pages(out, self.raw, ours, from_page=a, to_page=b)
+            # garbage=0 keeps object numbers, so the layer xrefs still match.
+            return PageCopy(out.tobytes(garbage=0), {n: x for x, n in ours.items()})
         finally:
             out.close()
 
-    def _insert_bytes(self, data: bytes, at: int, join: bool) -> int:
-        src = pymupdf.open(stream=data, filetype="pdf")
+    def _extract_bytes(self, indices: Sequence[int]) -> bytes:
+        return self._copy_pages(indices).data
+
+    def _insert_copy(self, copy: PageCopy, at: int, join: bool) -> dict[int, int]:
+        """Insert the pages; returns which layer here each of their layers is."""
+        src = pymupdf.open(stream=copy.data, filetype="pdf")
         try:
-            n = src.page_count
-            self.raw.insert_pdf(
-                src, start_at=-1 if at >= self.raw.page_count else at,
+            return layers.insert_pages(
+                self.raw, src, copy.layers,
+                start_at=-1 if at >= self.raw.page_count else at,
                 join_duplicates=1 if join else 0,
             )
-            return n
         finally:
             src.close()
 
-    def _restore_page(self, index: int, data: bytes, annots: list[int]) -> None:
-        """Put a page snapshot (``data``, one page) back INTO the existing page
+    def _restore_page(self, index: int, copy: PageCopy, annots: list[int]) -> None:
+        """Put a page snapshot (``copy``, one page) back INTO the existing page
         object, so its xref, and with it every bookmark, link, named
         destination and structure tag pointing at it, stays valid. ``annots``
         becomes the page's /Annots (the snapshot's own annotations are not
@@ -543,10 +561,10 @@ class PdfDocument(QObject):
         raw = self.raw
         o = raw.page_xref(index)
         n = raw.page_count
-        src = pymupdf.open(stream=data, filetype="pdf")
+        src = pymupdf.open(stream=copy.data, filetype="pdf")
         try:
             src.xref_set_key(src.page_xref(0), "Annots", "null")
-            raw.insert_pdf(src, start_at=-1, join_duplicates=1)
+            layers.insert_pages(raw, src, copy.layers, start_at=-1, join_duplicates=1)
         finally:
             src.close()
         t = raw.page_xref(n)
@@ -622,9 +640,9 @@ class PdfDocument(QObject):
         """Copy pages, each run placed right after the original run.
         Returns indices of the new pages in the final numbering."""
         sel = self._clean_indices(indices)
-        data = self._extract_bytes(sel)
+        copy = self._copy_pages(sel)
         end = sel[-1] + 1
-        self._push(InsertCommand(self, end, data, len(sel), "Duplicate pages"))
+        self._push(InsertCommand(self, end, copy, len(sel), "Duplicate pages"))
         return list(range(end, end + len(sel)))
 
     def insert_blank(self, at: int, like: int | None = None) -> int:
@@ -639,17 +657,21 @@ class PdfDocument(QObject):
             data = blank.tobytes()
         finally:
             blank.close()
-        self._push(InsertCommand(self, at, data, 1, "Insert blank page"))
+        self._push(InsertCommand(self, at, PageCopy(data), 1, "Insert blank page"))
         return at
 
     def insert_pages_from(
         self, other: "PdfDocument", indices: Iterable[int], at: int
     ) -> list[int]:
-        """Copy pages from another open document (cross-document drag/paste)."""
+        """Copy pages from another open document (cross-document drag/paste). Their
+        layers come along as new layers with the state they have there; two files'
+        layers of the same name stay two layers."""
         sel = other._clean_indices(indices)
-        data = other._extract_bytes(sel)
+        copy = other._copy_pages(sel)
+        if other is not self:
+            copy = PageCopy(copy.data)
         at = max(0, min(at, self.page_count))
-        self._push(InsertCommand(self, at, data, len(sel), "Insert pages"))
+        self._push(InsertCommand(self, at, copy, len(sel), "Insert pages"))
         return list(range(at, at + len(sel)))
 
     def insert_file(self, path: str | Path, at: int) -> list[int]:
@@ -668,7 +690,7 @@ class PdfDocument(QObject):
         finally:
             src.close()
         at = max(0, min(at, self.page_count))
-        self._push(InsertCommand(self, at, data, n, f"Insert {Path(path).name}"))
+        self._push(InsertCommand(self, at, PageCopy(data), n, f"Insert {Path(path).name}"))
         return list(range(at, at + n))
 
     def extract_pages(self, indices: Iterable[int], path: str | Path) -> None:
@@ -684,12 +706,12 @@ class PdfDocument(QObject):
     ) -> None:
         """Apply ``mutate(page)`` as one undoable step. On error, the page is
         restored and the error re-raised."""
-        before = self._extract_bytes([index])
+        before = self._copy_pages([index])
         self._push(EditPageCommand(self, index, label, before, mutate))
 
     def replace_page_bytes(self, index: int, label: str, after: bytes) -> None:
-        before = self._extract_bytes([index])
-        self._push(SetPageBytesCommand(self, index, label, before, after))
+        before = self._copy_pages([index])
+        self._push(SetPageBytesCommand(self, index, label, before, PageCopy(after)))
 
     # -- metadata -------------------------------------------------------------
 

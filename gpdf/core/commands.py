@@ -2,7 +2,7 @@
 """Undoable operations on a :class:`~gpdf.core.document.PdfDocument`.
 
 Each command reaches into the document's private helpers (``owner._raw``,
-``owner._insert_bytes`` ...) on purpose: commands are part of the document
+``owner._insert_copy`` ...) on purpose: commands are part of the document
 implementation, split out only to keep ``document.py`` readable.
 
 Undo strategies, cheapest first:
@@ -19,10 +19,11 @@ from typing import TYPE_CHECKING, Callable, Sequence
 
 import pymupdf
 
+from gpdf import layers
 from gpdf.core.history import Command, CompositeCommand  # noqa: F401 (re-export)
 
 if TYPE_CHECKING:
-    from gpdf.core.document import PdfDocument
+    from gpdf.core.document import PageCopy, PdfDocument
 
 METADATA_KEYS = (
     "title", "author", "subject", "keywords",
@@ -148,24 +149,35 @@ class DeleteCommand(Command):
 
 
 class InsertCommand(Command):
-    """Insert the pages of a small standalone PDF (``data``) at ``at``."""
+    """Insert the pages of ``copy`` at ``at``."""
 
     def __init__(
-        self, owner: PdfDocument, at: int, data: bytes, count: int, label: str
+        self, owner: PdfDocument, at: int, copy: PageCopy, count: int, label: str
     ) -> None:
         self.owner = owner
         self.at = at
-        self.data = data
+        self.copy = copy
         self.count = count
         self.label = label
-        self.byte_cost = len(data)
+        self.byte_cost = len(copy.data)
+        self.layers = None  # the document's layer list before and after
 
     def do(self) -> None:
-        self.owner._insert_bytes(self.data, self.at, join=False)
+        raw = self.owner._raw
+        if self.layers is None:
+            before = layers.get_properties(raw)
+            # A redo must bring back the same layers: later steps (an edit of an
+            # inserted page) refer to them.
+            self.copy.layers = self.owner._insert_copy(self.copy, self.at, join=False)
+            self.layers = before, layers.get_properties(raw)
+        else:
+            self.owner._insert_copy(self.copy, self.at, join=False)
+            layers.set_properties(raw, self.layers[1])
         self.owner._structure_changed()
 
     def undo(self) -> None:
         self.owner._raw.delete_pages(list(range(self.at, self.at + self.count)))
+        layers.set_properties(self.owner._raw, self.layers[0])
         self.owner._structure_changed()
 
 
@@ -176,7 +188,7 @@ class SetPageBytesCommand(Command):
     only the page's links are kept on ``do``; ``undo`` brings all back."""
 
     def __init__(
-        self, owner: PdfDocument, index: int, label: str, before: bytes, after: bytes
+        self, owner: PdfDocument, index: int, label: str, before: PageCopy, after: PageCopy
     ) -> None:
         from gpdf.core.document import annot_xrefs
 
@@ -185,7 +197,7 @@ class SetPageBytesCommand(Command):
         self.label = label
         self.before = before
         self.after = after
-        self.byte_cost = len(before) + len(after)
+        self.byte_cost = len(before.data) + len(after.data)
         raw = owner._raw
         self.before_annots = annot_xrefs(raw, raw.page_xref(index))
         self.links = [
@@ -214,7 +226,7 @@ class EditPageCommand(Command):
         owner: PdfDocument,
         index: int,
         label: str,
-        before: bytes,
+        before: PageCopy,
         mutate: Callable[[pymupdf.Page], None],
     ) -> None:
         from gpdf.core.document import annot_xrefs
@@ -223,11 +235,11 @@ class EditPageCommand(Command):
         self.index = index
         self.label = label
         self.before = before
-        self.after: bytes | None = None
+        self.after: PageCopy | None = None
         self.before_annots = annot_xrefs(owner._raw, owner._raw.page_xref(index))
         self.after_annots: list[int] = []
         self._mutate = mutate
-        self.byte_cost = len(before)
+        self.byte_cost = len(before.data)
 
     def do(self) -> None:
         from gpdf.core.document import annot_xrefs
@@ -240,8 +252,8 @@ class EditPageCommand(Command):
                 owner._restore_page(self.index, self.before, self.before_annots)
                 raise
             self.after_annots = annot_xrefs(owner._raw, owner._raw.page_xref(self.index))
-            self.after = owner._extract_bytes([self.index])
-            self.byte_cost = len(self.before) + len(self.after)
+            self.after = owner._copy_pages([self.index])
+            self.byte_cost = len(self.before.data) + len(self.after.data)
             owner._page_changed(self.index)
         else:
             owner._restore_page(self.index, self.after, self.after_annots)
