@@ -507,10 +507,10 @@ class MainWindow(QMainWindow):
     # -- closing ------------------------------------------------------------
 
     def closeEvent(self, event) -> None:
+        event.ignore()  # a close event starts out accepted: an error below must not close
         for i in range(self.tabs.count()):
             tab = self.tabs.widget(i)
             if isinstance(tab, DocumentTab) and not tab.confirm_close():
-                event.ignore()
                 return
         self._closing = True
         self.book_prep.shutdown()

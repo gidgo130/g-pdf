@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFileDialog, QInputDialog, QMessageBox, QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QFileDialog, QInputDialog, QMessageBox, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from gpdf import APP_NAME
@@ -58,6 +59,21 @@ def ask_save_failed(parent: QWidget, name: str, reason: str) -> str:
     box.setDefaultButton(save_as)
     box.exec()
     return "save_as" if box.clickedButton() is save_as else "cancel"
+
+
+def _write_error(exc: Exception) -> str:
+    if isinstance(exc, PermissionError):
+        return "it's open in another program or read-only"
+    return str(exc) or type(exc).__name__
+
+
+def _is_open(path: Path) -> bool:
+    """True if a tab of any window holds this file."""
+    def key(p):
+        return os.path.normcase(os.path.realpath(p))
+
+    return any(isinstance(w, DocumentTab) and w.document.is_open and key(w.path) == key(path)
+               for w in QApplication.allWidgets())
 
 
 class DocumentTab(QWidget):
@@ -226,8 +242,17 @@ class DocumentTab(QWidget):
         default = str(self.document.path.with_name(self.document.path.stem + "-extract.pdf"))
         path, _ = QFileDialog.getSaveFileName(
             self, "Save selected pages as", default, "PDF files (*.pdf)")
-        if path:
+        if not path:
+            return
+        name = Path(path).name
+        if _is_open(Path(path)):  # its tab would go on showing the pages just overwritten
+            self.show_error(f"{name} is open in {APP_NAME}. Choose another name, or close "
+                            "its tab first.")
+            return
+        try:
             self._guard(self.document.extract_pages, pages, path)
+        except Exception as exc:
+            self.show_error(f"Couldn't save {name}: {_write_error(exc)}.")
 
     # -- content tools -------------------------------------------------------------
 
@@ -327,13 +352,9 @@ class DocumentTab(QWidget):
             return True
         except FileChangedError:
             return self._on_file_changed()
-        except OSError as exc:
-            if isinstance(exc, PermissionError):
-                reason = "it's open in another program or read-only"
-            else:
-                reason = str(exc)
+        except Exception as exc:  # MuPDF raises its own types on a damaged object
             name = Path(path).name if path else self.document.name
-            if ask_save_failed(self, name, reason) == "save_as":
+            if ask_save_failed(self, name, _write_error(exc)) == "save_as":
                 return self.save_as()
             return False
 

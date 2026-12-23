@@ -246,3 +246,93 @@ def test_closing_a_tab_whose_save_fails_keeps_it_open(dirty, monkeypatch):
 def test_ask_save_failed_maps_buttons(qapp, monkeypatch, label, choice):
     click_on_exec(monkeypatch, label)
     assert doc_tab.ask_save_failed(None, "mine.pdf", "reason") == choice
+
+
+# -- closing and extracting never lose pages (#23, #24) ------------------------------
+
+
+def test_closing_the_window_when_save_fails_unexpectedly(dirty, qapp, monkeypatch):
+    """A damaged object can make MuPDF raise something other than OSError; every close
+    path must then keep the window, its other tab and the edits."""
+    win, tab, path = dirty
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("code=7: bad xref")
+
+    monkeypatch.setattr(document_mod, "_atomic_write", boom)
+    asked = answer_failed(monkeypatch, "cancel")
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Save)
+    win.show()
+    assert win.close() is False
+    qapp.closeAllWindows()
+    settle(qapp)
+    assert asked == [("mine.pdf", "code=7: bad xref")] * 2
+    assert win in MainWindow.windows() and win.isVisible()
+    assert win.tabs.widget(0) is tab and tab.document.is_open and tab.document.is_dirty
+
+
+def test_an_error_while_closing_does_not_close_the_window(dirty, monkeypatch):
+    win, tab, path = dirty
+    from PySide6.QtGui import QCloseEvent
+
+    def boom():
+        raise RuntimeError("anything")
+
+    event = QCloseEvent()
+    with monkeypatch.context() as m, pytest.raises(RuntimeError):
+        m.setattr(tab, "confirm_close", boom)
+        win.closeEvent(event)
+    assert not event.isAccepted() and tab.document.is_open
+
+
+@pytest.fixture
+def extract(monkeypatch):
+    """extract(tab, target) runs Extract Pages with that name chosen; returns the
+    messages shown."""
+    def run(tab, target):
+        shown = []
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
+        monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+        tab.panel.select_pages([0])
+        tab.extract_pages()
+        return shown
+    return run
+
+
+@pytest.mark.parametrize("where", ["same tab", "other tab", "other window", "other spelling"])
+def test_extract_refuses_a_file_that_is_open(qapp, make_pdf, extract, where):
+    win = MainWindow()
+    path = make_pdf("mine.pdf")
+    tab = win.open_path(path)
+    target = path
+    if where in ("other tab", "other window"):
+        target = make_pdf("other.pdf")
+        (win if where == "other tab" else win.new_window()).open_path(target)
+    elif where == "other spelling":
+        target = path.parent / "." / "x" / ".." / path.name
+    before = target.resolve().read_bytes()
+    shown = extract(tab, target)
+    assert len(shown) == 1 and f"{path.name if target is path else target.name} is open" in shown[0]
+    assert target.resolve().read_bytes() == before
+
+
+def test_extract_over_a_file_whose_tab_was_closed(qapp, make_pdf, extract):
+    win = MainWindow()
+    other = make_pdf("other.pdf")
+    win.open_path(other)
+    win.close_current_tab()
+    tab = win.open_path(make_pdf("mine.pdf"))
+    assert extract(tab, other) == []
+    assert pymupdf.open(other).page_count == 1
+
+
+def test_extract_reports_a_failed_write(qapp, make_pdf, extract, tmp_path, monkeypatch):
+    tab = MainWindow().open_path(make_pdf("mine.pdf"))
+    target = tmp_path / "locked.pdf"
+    target.write_bytes(b"keep")
+    fail_writes(monkeypatch, target, PermissionError(13, "Access is denied"))
+    assert extract(tab, target) == [
+        "Couldn't save locked.pdf: it's open in another program or read-only."]
+    assert target.read_bytes() == b"keep"
+    fail_writes(monkeypatch, target, RuntimeError("code=7: bad xref"))
+    assert extract(tab, target) == ["Couldn't save locked.pdf: code=7: bad xref."]
