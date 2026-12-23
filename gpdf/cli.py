@@ -49,6 +49,8 @@
                                                     # the file page that carries a printed page
     gpdf-cli math-text-layer FILE.pdf [--pages RANGE] [--out FILE.json]
                                                     # per page: no text layer, garbled glyphs, or ok
+    gpdf-cli math-verdict-places verdicts.jsonl --folder STEM=DIR [...] --out FILE.jsonl
+                                                    # formula ids for "<page_id>: display (N)"
     gpdf-cli math-invention-check EXPORT [--source FILE] [--ocr-lang L] [--dry-run]
                                                     # flag paragraphs the page does not hold
     gpdf-cli math-crosscheck --spec FILE --out DIR [--scipy-python PATH] [--formulas FILE]
@@ -651,6 +653,21 @@ def build_parser() -> argparse.ArgumentParser:
                          "unusable glyphs (default 0.02)")
     mt.add_argument("--out", metavar="FILE", type=Path,
                     help="write every page's counts and class to this JSON file")
+    vp = sub.add_parser("math-verdict-places", help="formula ids for the places verdicts name",
+                        description="For verdict rows whose items name a place on a page "
+                                    "('<page_id>: display (5.12)', written before the page was "
+                                    "transcribed), look up the one display tagged with that "
+                                    "number on that file page and write its id into the row's "
+                                    "new items_resolved field, in a new file. Numbers used as "
+                                    "landmarks ('sentence after (5.12)') are skipped. Exit code "
+                                    "2 when a named number is on no display of the page, or on "
+                                    "several.")
+    vp.add_argument("verdicts", metavar="verdicts.jsonl", type=Path, help="the verdict rows")
+    vp.add_argument("--folder", action="append", required=True, metavar="STEM=DIR",
+                    help="page ids STEM_fNNN are pages of this folder (it holds "
+                         "formulas.jsonl); repeatable")
+    vp.add_argument("--out", required=True, metavar="FILE", type=Path,
+                    help="the new verdicts file (must not exist)")
     mi = sub.add_parser("math-invention-check", help="flag engine-invented paragraphs",
                         description="Compare every paragraph of an export's pages with the page's "
                                     "text layer (when usable) or Tesseract on a 300 dpi render, "
@@ -1240,6 +1257,8 @@ def main(argv: list[str] | None = None) -> int:
         return _math_page_map_main(args)
     if args.command == "math-text-layer":
         return _math_text_layer_main(args)
+    if args.command == "math-verdict-places":
+        return _math_verdict_places_main(args)
     if args.command == "math-invention-check":
         return _math_invention_check_main(args)
     if args.command == "math-watch":
@@ -2016,6 +2035,18 @@ def _math_text_layer_main(args) -> int:
         return EXIT_ERROR
     print(textlayer.report(res))
     return EXIT_OK if res["counts"]["ok"] == res["pages"] else EXIT_UNREVIEWED
+
+
+def _math_verdict_places_main(args) -> int:
+    from gpdf.pipeline.mathocr import verdictplaces
+
+    try:
+        res = verdictplaces.run(args.verdicts, args.folder, args.out)
+    except (verdictplaces.PlaceError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(verdictplaces.report(res))
+    return EXIT_UNREVIEWED if res["counts"]["unresolved"] else EXIT_OK
 
 
 def _math_invention_check_main(args) -> int:

@@ -673,6 +673,7 @@ gpdf-cli math-review-followup review                       # where the sample ca
 gpdf-cli math-provenance --export out\book --reviewer NAME # how each formula was checked
 gpdf-cli math-check-pages out\book                         # delimiters, braces, row breaks, flags
 gpdf-cli math-crosscheck --spec spec.json --out check --scipy-python C:\path\python.exe   # against SciPy
+gpdf-cli math-verdict-places verdicts.jsonl --folder STEM=out\book --out resolved.jsonl   # ids for "display (N)"
 ```
 
 Running `math-export` again reuses the engine's cached output. It is refused when it would

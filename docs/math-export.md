@@ -207,6 +207,22 @@ are private-use glyphs, replacement or control characters, or letters of an unre
 `ok`. `ok` means readable glyphs only: an OCR layer that dropped the formulas still counts as ok.
 Exit code 2 when a page is none or garbled.
 
+## Verdicts given before a page was transcribed
+
+A review read on the page image can only name places (`"book-2001_f012: display (5.12)"`). Once
+the page is exported, this adds the formula ids:
+
+```powershell
+gpdf-cli math-verdict-places verdicts.jsonl --folder book-2001=OUT\book-addendum --out resolved.jsonl
+```
+
+The folder holds `formulas.jsonl`; `--folder` is repeatable. Each row that names a formula by its
+number gets `items_resolved` (`place`, `ids`, `unresolved`): the one display on that file page
+with that `tag`. `items` are not changed, and the result goes to a new file. Numbers used as
+landmarks ("sentence after (5.12)") are skipped; a number on no display of the page, or on
+several, stays unresolved (exit code 2). An id says which record stands at the place, not that
+its LaTeX is right: check that before a formula is accepted on the verdict.
+
 ## Engine inventions
 
 MinerU sometimes writes text that is not on the page, on figure and blank areas: Chinese
