@@ -30,6 +30,8 @@ from gpdf.pipeline import tesseract
 from gpdf.pipeline.manuals import ManualsError, parse_pages, write_atomic
 from gpdf.pipeline.mathocr import (MATHCHECK_HINT, assemble, awake, djvu, engine, flags, invention,
                                    labels, marker, second)
+from gpdf.pipeline.mathocr.pages import page_files
+from gpdf.pipeline.mathocr.review import FLAG_TYPES
 
 SCHEMA = 1
 CROP_DPI = 300
@@ -69,6 +71,7 @@ class Options:
     ocr_lang: str = "eng"                    # Tesseract language(s) for the invention check
     keep_banners: bool = False               # a compilation of similar documents: no banner pass
     engine_retries: int = 0                  # restarts of a MinerU tier that stopped after progress
+    force: bool = False                      # replace pages that were reviewed or edited since
 
 
 @dataclass
@@ -97,6 +100,51 @@ def _ranges(pages: list[int]) -> list[tuple[int, int]]:
         else:
             out.append((p, p))
     return out
+
+
+def _text_sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _written(root: Path) -> dict:
+    """{page name: sha256 of its text} as earlier exports wrote them (run.json)."""
+    try:
+        d = json.loads((root / "run.json").read_text("utf-8")).get("text_sha256")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _check_unreviewed(root: Path, pages: list[int]) -> None:
+    """Refuse to replace pages that hold a person's work: review decisions in their flags,
+    or a text that isn't the one an earlier export wrote."""
+    wanted, before, reviewed, edited = set(pages), _written(root), [], []
+    for p in page_files(root / "pages"):
+        n = int(p.stem[1:])
+        if n not in wanted:
+            continue
+        try:
+            found = json.loads(p.with_suffix(".flags.json").read_text("utf-8"))
+            types = {f.get("type") for f in found}
+        except OSError:
+            types = set()
+        except (ValueError, AttributeError, TypeError):     # broken by hand: not ours to replace
+            types = {"reviewed"}
+        if types & {"reviewed", *FLAG_TYPES}:
+            reviewed.append(n)
+        elif p.stem in before and _text_sha(p.read_text("utf-8")) != before[p.stem]:
+            edited.append(n)
+    if not reviewed and not edited:
+        return
+
+    def spans(ns):
+        return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in _ranges(ns))
+    what = [f"page(s) {spans(ns)} {how}" for ns, how in (
+        (reviewed, "carry review decisions"), (edited, "were edited since the export")) if ns]
+    raise MathExportError(
+        f"{root / 'pages'}: {'; '.join(what)}. This run would replace them with the engine's "
+        f"text. Export to another --out (--cache \"{root / 'cache'}\" reuses the engine "
+        "output), leave them out with --pages, or pass --force to replace them")
 
 
 def _dir_size(path: Path) -> int:
@@ -194,6 +242,8 @@ def _run(opts: Options, progress=None) -> Summary:
         if not pages:
             raise MathExportError(f"no pages selected by --pages {opts.pages!r} "
                                   f"(the file has {doc.page_count})")
+        if not opts.force:
+            _check_unreviewed(root, pages)
         want_ident = _identities_wanted(opts.check_identities, notices)
         eng = engine.prepare(opts.mineru, opts.mineru_home, allow_unpinned=opts.allow_unpinned)
         if eng.unpinned:
@@ -307,9 +357,10 @@ def _run(opts: Options, progress=None) -> Summary:
         flags.write_crops(doc, all_items, crops_dir, opts.crop_dpi)
         pages_dir = root / "pages"
         pages_dir.mkdir(exist_ok=True)
-        texts = []
+        texts, shas = [], _written(root)
         for pg in assembled:
             md = pg.render()
+            shas[f"p{pg.file:03d}"] = _text_sha(md)
             write_atomic(pages_dir / f"p{pg.file:03d}.md", md)
             write_atomic(pages_dir / f"p{pg.file:03d}.flags.json", pg.flags_json())
             texts.append(md)
@@ -369,7 +420,8 @@ def _run(opts: Options, progress=None) -> Summary:
         write_atomic(root / "meta.json", json.dumps(meta, ensure_ascii=False, indent=1) + "\n")
         run_rec = {"schema": SCHEMA, "seconds": seconds, "awake_seconds": awake_seconds,
                    "engine_seconds": engine_seconds,
-                   "cache_bytes": cache_bytes, "totals": totals, "pages": per_page}
+                   "cache_bytes": cache_bytes, "totals": totals, "pages": per_page,
+                   "text_sha256": shas}
         write_atomic(root / "run.json", json.dumps(run_rec, ensure_ascii=False, indent=1) + "\n")
         hb.beat("done")
         return Summary(root, len(assembled), totals["displays"], totals["inline_spans"], kinds,

@@ -577,6 +577,9 @@ gpdf-cli math-text-layer book.pdf [--pages 63-81]          # none / garbled / ok
 gpdf-cli math-page-map book.pdf --printed 218,226-227      # file page of a printed page
 ```
 
+Running `math-export` again reuses the engine's cached output. It is refused when it would
+replace pages you have reviewed or edited; `--force` replaces them.
+
 math-export also checks the assembled pages for engine inventions (text the page
 does not hold, such as CJK passages or image descriptions) against the PDF's text
 layer or Tesseract, and flags them as `invention_suspect` without changing the page;

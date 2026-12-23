@@ -389,3 +389,57 @@ def test_math_export_runs_the_invention_check_on_the_assembled_pages(setup, tmp_
     rec2 = json.loads((out2 / "book" / "run.json").read_text("utf-8"))
     assert "invention" not in rec2["totals"]
     assert json.loads((out2 / "book" / "meta.json").read_text("utf-8"))["options"]["ocr_lang"] == "spa"
+
+
+def test_an_export_does_not_replace_reviewed_pages(setup, tmp_path, capsys):
+    """Export, review, export: the second run put the engine's text back over the
+    corrected pages and dropped the decisions from the flags."""
+    exe, home, pdf, log = setup
+    out, decisions = tmp_path / "out", tmp_path / "decisions.jsonl"
+    assert run(exe, home, pdf, out, "--pages", "1-4") == 0
+    root = out / "book"
+    page = root / "pages" / "p002.md"
+    raw = page.read_text("utf-8")
+    assert run(exe, home, pdf, out, "--pages", "1-4") == 0        # nothing reviewed: re-runs
+    decisions.write_text(json.dumps({"id": "p002-d01", "action": "replace",
+                                     "latex": "x^2 + y^2 = z^4"}) + "\n", "utf-8")
+    assert cli.main(["math-apply-review", "--export", str(root), "--decisions",
+                     str(decisions)]) == 0
+    before = {p.name: p.read_bytes() for p in (root / "pages").iterdir()}
+    before.update({n: (root / n).read_bytes() for n in ("text.md", "review.jsonl")})
+    assert b"z^4" in before["p002.md"] and page.read_text("utf-8") != raw
+    capsys.readouterr()
+    n = len(parses(log))
+
+    assert run(exe, home, pdf, out, "--pages", "1-4") == 1
+    err = capsys.readouterr().err
+    assert "page(s) 2 carry review decisions" in err and "--force" in err
+    assert before == {**{p.name: p.read_bytes() for p in (root / "pages").iterdir()},
+                      **{n: (root / n).read_bytes() for n in ("text.md", "review.jsonl")}}
+
+    # what the message offers: other pages, another folder on the same cache, --force
+    assert run(exe, home, pdf, out, "--pages", "3-4") == 0
+    assert page.read_bytes() == before["p002.md"]
+    assert run(exe, home, pdf, tmp_path / "other", "--pages", "1-4", "--cache",
+               str(root / "cache")) == 0
+    assert run(exe, home, pdf, out, "--pages", "1-4", "--force") == 0
+    assert page.read_text("utf-8") == raw
+    assert len(parses(log)) == n                                  # the engine never started
+
+
+def test_an_export_does_not_replace_pages_edited_by_hand(setup, tmp_path, capsys):
+    exe, home, pdf, _ = setup
+    out = tmp_path / "out"
+    assert run(exe, home, pdf, out, "--pages", "1-4") == 0
+    page = out / "book" / "pages" / "p003.md"
+    mine = page.read_text("utf-8").replace("Text before", "The text before")
+    page.write_text(mine, "utf-8")
+    assert run(exe, home, pdf, out, "--pages", "1-2") == 0        # not among its pages
+    assert run(exe, home, pdf, out, "--pages", "1-4") == 1        # still known after that run
+    assert "page(s) 3 were edited since the export" in capsys.readouterr().err
+    assert page.read_text("utf-8") == mine
+    # an export of an earlier version has no hashes: it re-runs as before
+    rec = json.loads((out / "book" / "run.json").read_text("utf-8"))
+    del rec["text_sha256"]
+    (out / "book" / "run.json").write_text(json.dumps(rec), "utf-8")
+    assert run(exe, home, pdf, out, "--pages", "1-4") == 0

@@ -408,6 +408,10 @@ def build_parser() -> argparse.ArgumentParser:
     me.add_argument("--ocr-lang", default="eng", metavar="L",
                     help="Tesseract language(s) of the invention check, e.g. eng, spa or eng+spa "
                          "(default eng)")
+    me.add_argument("--force", action="store_true",
+                    help="replace pages that carry review decisions (math-apply-review) or were "
+                         "edited since the export; without it the run is refused before the "
+                         "engine starts")
     me.add_argument("--allow-sleep", action="store_true",
                     help="let Windows sleep during the run (by default math-export keeps the "
                          "PC awake while it runs; elsewhere it never interferes)")
@@ -1480,7 +1484,7 @@ def _math_export_main(args, parser) -> int:
                        keep_awake=not args.allow_sleep, ocr_mode=args.ocr_mode,
                        ddjvu=args.ddjvu, invention_check=args.invention_check,
                        ocr_lang=args.ocr_lang, keep_banners=args.keep_banners,
-                       engine_retries=max(0, args.engine_retries))
+                       engine_retries=max(0, args.engine_retries), force=args.force)
     if args.identity_letters:
         from gpdf.pipeline.mathocr import identities
         try:

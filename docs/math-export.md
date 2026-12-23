@@ -110,6 +110,7 @@ the engine reads), `--crop-dpi 300` (review crops), `--check-identities` /
 any|value|small`, `--inline-with basic|marker|either|both`; and
 `--style-page-consistency`; `--identity-letters L=KIND,...`; `--allow-sleep`;
 `--no-invention-check`, `--ocr-lang L` (see "Engine inventions" below);
+`--force` (replace reviewed or edited pages, see below);
 `--engine-retries N` (default 0): a MinerU tier that stopped after writing some pages (a
 transient failure such as GPU memory) is started again on its missing pages, up to N times.
 
@@ -178,6 +179,15 @@ by the source file's SHA-256, the page, the tier, the engine version and the
 dpi: a stopped run resumes where it left off, and a re-run over the same pages
 never starts the engine. Half-written cache files from a stopped run are
 discarded. Delete the cache folder to force a fresh parse.
+
+A re-run writes the pages again from the engine's output, so it is refused (before the
+engine starts, exit code 1) when a page it would replace carries review decisions
+(math-apply-review) or was edited since the export. Export to another `--out` with
+`--cache OUT\<stem>\cache`, which starts no engine either; leave those pages out with
+`--pages`; or pass `--force` to replace them. Applying the same decisions file again after
+a `--force` run restores the review, but not edits made by hand. `run.json` keeps the hash of
+each page's text as exported (`text_sha256`); in a folder from an earlier version, which has
+none, only the review decisions are noticed until the next export.
 
 ## PDF checks before an export
 
