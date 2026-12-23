@@ -5,8 +5,9 @@ things you actually use in Acrobat, without the bloat, accounts, or cloud.
 
 > **Status: v0.2.** Everything below is implemented and has automated tests, on
 > Windows and Linux (with real mouse drags on Linux). By hand on Windows, tabs,
-> windows, opening files and viewing have passed; the page panel, editing, saving,
-> read-aloud, OCR and Book Prep are still to be tried. The results are in
+> windows, opening files and viewing have passed; dragging thumbnails failed and has
+> been fixed, but not tried again, and editing, saving, read-aloud, OCR and Book Prep
+> are still to be tried. The results are in
 > [`REVIEW_REPORT.md`](REVIEW_REPORT.md), the checklist in
 > [`tests/MANUAL_TESTS.md`](tests/MANUAL_TESTS.md), and the open questions and
 > risks in [`REVIEW_NOTES.md`](REVIEW_NOTES.md).
@@ -332,7 +333,7 @@ Tesseract failed on keep their old layer. Links, notes and bookmarks stay.
 `--dry-run` prints the plan. `--only TEXT` limits it to files whose path
 contains TEXT. An existing output needs `--force`. Two files with the same
 name (`a\libro.pdf`, `b\Libro.pdf`) would share one output, so both are refused,
-even with `--force`: rename one and survey again. Sources, `catalogue.json`
+even with `--force`: rename one and survey again, or exclude one. Sources, `catalogue.json`
 and the decisions file are never changed. Each output is recorded in
 `applied.json` in the catalogue folder. The next survey (with `--derived`)
 measures the `_rebuilt.pdf` and shows the decision as **applied**. Exit

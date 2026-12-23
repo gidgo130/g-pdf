@@ -52,6 +52,10 @@ Work in progress. Findings are verified on Windows only where the
 | 31 | Data loss | `core/document.py` `save_as` | Saving a file with an owner password (one that opens without a password) removed its encryption and restrictions. | Fixed: the encryption, both passwords and the permissions are kept. gpdf-cli's outputs and Extract Pages are still unencrypted. Tests in `tests/test_data_safety.py` section L. | Suite pass |
 | 32 | Wrong result | `pipeline/finish.py` `split_chapters` | The parts lost their page labels, and a form's fields stopped working without a word. | Fixed: labels kept; the command says when the form definition is dropped. Tests in `tests/pipeline/test_finish.py`. | Suite pass |
 
+Rows 21-32 come from a review of 2026-12-23; the commits name its own finding numbers:
+21 = 2, 22 = 3, 23 = 22, 24 = 23, 25 = 24, 26 = 25, 27 = 26, 28 = 27, 29 = 28; 30-32 were
+unnumbered low findings.
+
 ## Handoff check (Step 1)
 - HANDOFF.md: "repo is public" was stale at the time (now public); no local git
   repo existed; PyMuPDF 2.0 drift not anticipated. Its known issues 1, 2 and 4
