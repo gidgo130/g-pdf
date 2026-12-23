@@ -103,6 +103,7 @@ def _ranges(pages: list[int]) -> list[tuple[int, int]]:
 
 
 def _text_sha(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")      # as read_text gives it
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -132,7 +133,9 @@ def _check_unreviewed(root: Path, pages: list[int]) -> None:
             types = {"reviewed"}
         if types & {"reviewed", *FLAG_TYPES}:
             reviewed.append(n)
-        elif p.stem in before and _text_sha(p.read_text("utf-8", errors="replace")) != before[p.stem]:
+        # errors: a page saved in another encoding is an edited page, not a crash
+        elif p.stem in before and before[p.stem] != _text_sha(
+                p.read_text("utf-8", errors="replace")):
             edited.append(n)
     if not reviewed and not edited:
         return

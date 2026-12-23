@@ -438,6 +438,13 @@ def test_an_export_does_not_replace_pages_edited_by_hand(setup, tmp_path, capsys
     assert run(exe, home, pdf, out, "--pages", "1-4") == 1        # still known after that run
     assert "page(s) 3 were edited since the export" in capsys.readouterr().err
     assert page.read_text("utf-8") == mine
+    page.write_bytes(mine.encode("utf-8") + b"\ncaf\xe9\n")        # saved in another encoding
+    assert run(exe, home, pdf, out, "--pages", "1-4") == 1
+    assert "were edited since the export" in capsys.readouterr().err
+    page.write_bytes(mine.replace("The text before", "Text before").replace("\n", "\r\n")
+                     .encode("utf-8"))                            # only the line ends differ
+    assert run(exe, home, pdf, out, "--pages", "1-4") == 0
+    page.write_text(mine, "utf-8")
     # an export of an earlier version has no hashes: it re-runs as before
     rec = json.loads((out / "book" / "run.json").read_text("utf-8"))
     del rec["text_sha256"]
