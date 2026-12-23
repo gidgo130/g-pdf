@@ -365,10 +365,11 @@ def ocr_pages(doc, selected, tess, langs, jobs, progress=None, skip=has_text,
     return results
 
 
-def save(doc, out, garbage=None):
+def save(doc, out, garbage=None, check=None):
     """Save ``doc`` to ``out`` via a temporary file in its folder: garbage-collected,
-    deflated, reopened and checked before it replaces ``out``. ``garbage`` 3 or more also
-    merges identical objects: it turns each page's copy of the OCR font into one, but it
+    deflated, reopened and checked before it replaces ``out``. ``check(path)`` is a further
+    check of the temporary file: if it raises, ``out`` stays as it was. ``garbage`` 3 or
+    more also merges identical objects: it turns each page's copy of the OCR font into one, but it
     breaks a book whose identical layer dicts differ in ON/OFF state (the merged layer
     takes one state); 2 only drops unused ones. By default 2 for a file with layers
     (/OCProperties), else 4."""
@@ -380,6 +381,8 @@ def save(doc, out, garbage=None):
     try:
         doc.save(tmp, garbage=garbage, deflate=True)
         _verify(tmp, len(doc))
+        if check:
+            check(tmp)
         os.replace(tmp, out)
         tmp = None
     finally:

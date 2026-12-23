@@ -152,15 +152,10 @@ def check_same_images(src_doc, out) -> None:
 
 
 def save_checked(doc, src, out) -> None:
-    """Save ``doc`` to ``out`` and check its images against the source file ``src``.
-    A failed check removes ``out``."""
-    save(doc, out)
+    """Save ``doc`` to ``out``, its images checked against the source file ``src`` first: a
+    failed check writes nothing, and an ``out`` from an earlier run stays."""
     with pymupdf.open(src) as ref:
-        try:
-            check_same_images(ref, out)
-        except FinishError:
-            Path(out).unlink(missing_ok=True)
-            raise
+        save(doc, out, check=lambda tmp: check_same_images(ref, tmp))
 
 
 def set_metadata(src, out, fields, clear_dates=False, force=False) -> dict:
@@ -455,6 +450,31 @@ def _page_check(doc, i):
             hashlib.sha256(page.get_pixmap(dpi=72).samples).hexdigest())
 
 
+def part_labels(rules, a, b) -> list[tuple[int, str, int]]:
+    """The page label rules ([first page, its source], 0-based) for a file of just the pages
+    a..b: [(first page there, source, how far its numbering has run by then)]."""
+    out = []
+    for start, rule in sorted(rules):
+        if start <= a:
+            out = [(0, rule, a - start)]
+        elif start <= b:
+            out.append((start - a, rule, 0))
+    return out if not out or out[0][0] == 0 else [(0, "<<>>", 0), *out]
+
+
+def _write_labels(part, labels) -> None:
+    nums = []
+    for start, rule, run in labels:
+        x = part.get_new_xref()
+        part.update_object(x, rule)
+        if run and part.xref_get_key(x, "S")[0] != "null":
+            first = part.xref_get_key(x, "St")
+            part.xref_set_key(x, "St", str((int(first[1]) if first[0] == "int" else 1) + run))
+        nums.append(f"{start} {x} 0 R")
+    if nums:
+        part.xref_set_key(part.pdf_catalog(), "PageLabels", f"<</Nums[{' '.join(nums)}]>>")
+
+
 def _slug(title) -> str:
     s = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
     s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
@@ -485,9 +505,10 @@ def split_chapters(src, spec=None, out_dir=None, force=False, level=None,
                    write_spec=None) -> dict:
     """One PDF in ``out_dir`` per part of ``spec`` (a file, see parse_split_spec) or, with
     ``level``, of the bookmarks (bookmark_parts): the pages as they are (layers kept,
-    structure tree dropped), the bookmarks in the range (part_toc), no XMP and no document
-    info but the title: the part's first bookmark. Every page's drawn text, decoded
-    images and render are checked against the source; a file that fails is removed.
+    structure tree and form definition dropped), the bookmarks (part_toc) and page labels in
+    the range, no XMP and no document info but the title: the part's first bookmark. Every
+    page's drawn text, decoded images and render are checked against the source before the
+    file is put in place; one that fails is not written.
     Without ``out_dir``, check only: nothing is written but ``write_spec``, the parts
     as a spec file to edit and pass back as ``spec``."""
     src = Path(src)
@@ -515,6 +536,7 @@ def split_chapters(src, spec=None, out_dir=None, force=False, level=None,
             for p in parts:
                 check_output(src, Path(out_dir) / p["name"], force)
         toc = doc.get_toc(simple=True)
+        form = bool(doc.is_form_pdf)
         for p in parts:
             p["pages"] = p["to"] - p["from"] + 1
             p["bookmarks"] = part_toc(toc, p["from"], p["to"])
@@ -533,32 +555,36 @@ def split_chapters(src, spec=None, out_dir=None, force=False, level=None,
     return {"parts": parts, "total_pages": sum(p["pages"] for p in parts),
             "left_out": [i + 1 for i, h in enumerate(hits) if not h],
             "overlap": [i + 1 for i, h in enumerate(hits) if h > 1],
-            "written": out_dir is not None}
+            "written": out_dir is not None, "form_dropped": form}
 
 
 def _write_part(doc, p, out) -> None:
     """Rearrange a fresh copy of the source down to the part's pages (``doc`` stays whole
     for the check). Unlike insert_pdf this keeps the layers' /OCProperties (default-OFF
     layers stay hidden); the structure tree is dropped (kept, a 33-page part of a tagged
-    textbook was 110 MB). The source's document info and XMP describe the whole book, so
-    a part gets none of them: its title is its first bookmark, the rest is left empty.
-    garbage=2: see ocr.save."""
+    textbook was 110 MB), and so is the form definition. The source's document info and XMP
+    describe the whole book, so a part gets none of them: its title is its first bookmark,
+    the rest is left empty. garbage=2: see ocr.save."""
     a = p["from"] - 1
+    labels = part_labels(doc._get_page_labels(), a, p["to"] - 1)
+
+    def check(tmp):
+        with pymupdf.open(tmp) as new:
+            for k in range(len(new)):
+                if _page_check(new, k) != _page_check(doc, a + k):
+                    raise FinishError(f"{out.name}: page {k + 1} (source p. {a + k + 1}) differs "
+                                      "from the source in text, images or rendering; it was "
+                                      "not written")
+
     with pymupdf.open(doc.name) as part:
         mupdf.pdf_rearrange_pages2(pymupdf._as_pdf_document(part), list(range(a, p["to"])),
                                    mupdf.PDF_CLEAN_STRUCTURE_DROP)
         part._reset_page_refs()
         part.set_toc(p["bookmarks"])
+        _write_labels(part, labels)
         part.set_metadata({})                   # a partial dict would keep the other fields
         if p["bookmarks"]:
             part.set_metadata({"title": p["bookmarks"][0][1]})
         part.del_xml_metadata()
-        save(part, out, garbage=2)
-    with pymupdf.open(out) as new:
-        bad = next((k for k in range(len(new))
-                    if _page_check(new, k) != _page_check(doc, a + k)), None)
-    if bad is not None:
-        out.unlink(missing_ok=True)
-        raise FinishError(f"{out.name}: page {bad + 1} (source p. {a + bad + 1}) differs from "
-                          "the source in text, images or rendering; that file was removed")
+        save(part, out, garbage=2, check=check)
     p["output"], p["size"] = str(out), out.stat().st_size

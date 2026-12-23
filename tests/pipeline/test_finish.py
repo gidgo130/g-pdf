@@ -579,3 +579,58 @@ def test_cli_split_chapters_from_bookmarks(book, tmp_path, capsys):
     with pytest.raises(SystemExit) as e:                        # argparse: one or the other
         cli.main(["split-chapters", str(book), "--spec", str(spec), "--from-bookmarks"])
     assert e.value.code == 1
+
+
+# --- --force and page labels -----------------------------------------------------------
+
+@pytest.mark.parametrize("command", ["split-chapters", "set-metadata", "toc-bookmarks"])
+def test_a_failed_check_keeps_the_earlier_file(book, tmp_path, monkeypatch, command):
+    """--force replaces the output only after the new file passed its check."""
+    out = tmp_path / "o" / "ch.pdf"
+    out.parent.mkdir()
+    out.write_bytes(b"the earlier good file")
+    real_save = finish.save
+
+    def bad_save(doc, target, **kw):
+        doc[0].insert_image(pymupdf.Rect(0, 0, 50, 50), stream=png(shade=10))
+        real_save(doc, target, **kw)
+
+    monkeypatch.setattr(finish, "save", bad_save)
+    with pytest.raises(finish.FinishError, match="differs|changed"):
+        if command == "split-chapters":
+            finish.split_chapters(book, spec_file(tmp_path, "ch.pdf|3-5\n"), out.parent, force=True)
+        elif command == "set-metadata":
+            finish.set_metadata(book, out, {"title": "New"}, force=True)
+        else:
+            finish.toc_bookmarks(book, spec_file(tmp_path, "1|f1|Page\n"), out, force=True)
+    assert out.read_bytes() == b"the earlier good file"
+    assert [p.name for p in out.parent.iterdir()] == ["ch.pdf"]     # no temporary file left
+
+
+def test_split_chapters_keeps_each_parts_page_labels(book, tmp_path):
+    with pymupdf.open(book) as d:
+        d.xref_set_key(d.pdf_catalog(), "PageLabels",
+                       r"<</Nums[0<</S/r>>3<</S/D>>7<</P(B\(1\)-)/S/D/St 5>>9<</P(End)>>]>>")
+        d.save(tmp_path / "labels.pdf")
+    want = [p.get_label() for p in pymupdf.open(tmp_path / "labels.pdf")]
+    assert want[:8] == ["i", "ii", "iii", "1", "2", "3", "4", want[7]]
+    spec = spec_file(tmp_path, "a.pdf|2-5\nb.pdf|6-7\nc.pdf|9-10\nd.pdf|10\n")
+    finish.split_chapters(tmp_path / "labels.pdf", spec, tmp_path / "o")
+    for name, first, last in (("a", 2, 5), ("b", 6, 7), ("c", 9, 10), ("d", 10, 10)):
+        with pymupdf.open(tmp_path / "o" / f"{name}.pdf") as part:
+            assert [p.get_label() for p in part] == want[first - 1:last], name
+
+
+def test_split_chapters_says_when_the_form_definition_is_dropped(book, tmp_path, capsys):
+    spec = spec_file(tmp_path, "a.pdf|1-2\n")
+    assert finish.split_chapters(book, spec, tmp_path / "o")["form_dropped"] is False
+    assert not finish.open_pdf(tmp_path / "o" / "a.pdf").get_page_labels()
+    with pymupdf.open(book) as d:
+        w = pymupdf.Widget()
+        w.field_name, w.field_type = "name", pymupdf.PDF_WIDGET_TYPE_TEXT
+        w.field_value, w.rect = "x", pymupdf.Rect(30, 100, 200, 120)
+        d[0].add_widget(w)
+        d.save(tmp_path / "form.pdf")
+    assert cli.main(["split-chapters", str(tmp_path / "form.pdf"), "--spec", str(spec),
+                     "-o", str(tmp_path / "f")]) == 0
+    assert "form definition is not copied" in capsys.readouterr().out

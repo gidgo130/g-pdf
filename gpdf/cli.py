@@ -1099,6 +1099,9 @@ def _split_chapters(args, finish) -> int:
           f"{finish.page_ranges(res['left_out']) or 'none'}"
           + (f"; in more than one file: {finish.page_ranges(res['overlap'])}"
              if res["overlap"] else ""))
+    if res["form_dropped"]:
+        print("the source is a form: the fields show in the parts but can't be filled in (the "
+              "form definition is not copied)")
     if args.write_spec:
         print(f"wrote the spec {args.write_spec}")
     print(f"wrote {args.out}" if res["written"] else "check only (no -o): no PDF written")
