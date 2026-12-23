@@ -3,11 +3,13 @@
 A lean, local PDF workstation for Windows (and anywhere Python and Qt run): the
 things you actually use in Acrobat, without the bloat, accounts, or cloud.
 
-> **Status: first full draft (v0.2).** Everything below is implemented and
-> unit-tested headlessly, but the interactive parts (real mouse drags, speech,
-> OCR on Windows) have not been hand-tested yet. See
-> [`REVIEW_NOTES.md`](REVIEW_NOTES.md) for the open questions and risks, and
-> [`tests/MANUAL_TESTS.md`](tests/MANUAL_TESTS.md) for the checklist.
+> **Status: v0.2.** Everything below is implemented and has automated tests, on
+> Windows and Linux (with real mouse drags on Linux). By hand on Windows, tabs,
+> windows, opening files and viewing have passed; the page panel, editing, saving,
+> read-aloud, OCR and Book Prep are still to be tried. The results are in
+> [`REVIEW_REPORT.md`](REVIEW_REPORT.md), the checklist in
+> [`tests/MANUAL_TESTS.md`](tests/MANUAL_TESTS.md), and the open questions and
+> risks in [`REVIEW_NOTES.md`](REVIEW_NOTES.md).
 
 ## What works
 
@@ -17,7 +19,9 @@ things you actually use in Acrobat, without the bloat, accounts, or cloud.
   drag thumbnails to reorder, multi-select, rotate, delete, duplicate, insert a
   blank page or another PDF, extract pages to a new file. Drag pages into
   another open window to copy them there. Drop a `.pdf` file onto the panel to
-  insert it at that spot.
+  insert it at that spot. Page labels (the printed numbering) belong to the
+  positions: a moved page takes the label of its new place. Layers that are
+  switched off stay off in copied and extracted pages.
 - **Undo/redo** for every change (Ctrl+Z / Ctrl+Y), unsaved-changes marker (●),
   and safe saving (written to a temp file, then swapped in).
 - **Read aloud**, fully offline, using the voices installed on your system.
@@ -576,6 +580,18 @@ gpdf-cli math-invention-check out\book [--source book.pdf] [--ocr-lang eng+spa] 
 gpdf-cli math-score --ref ref_pages --cand out\book --out scores
 gpdf-cli math-text-layer book.pdf [--pages 63-81]          # none / garbled / ok per page
 gpdf-cli math-page-map book.pdf --printed 218,226-227      # file page of a printed page
+gpdf-cli math-watch --log run.log --watch out\book\cache -- CMD ...   # stop a long step that stalls
+```
+
+The review and the checks after it (see [docs/math-review.md](docs/math-review.md) and
+docs/math-export.md):
+
+```powershell
+gpdf-cli math-review-pack --export out\book --out review --inline-sample 40 --seed 1   # batches to review
+gpdf-cli math-review-followup review                       # where the sample calls for more review
+gpdf-cli math-provenance --export out\book --reviewer NAME # how each formula was checked
+gpdf-cli math-check-pages out\book                         # delimiters, braces, row breaks, flags
+gpdf-cli math-crosscheck --spec spec.json --out check --scipy-python C:\path\python.exe   # against SciPy
 ```
 
 Running `math-export` again reuses the engine's cached output. It is refused when it would

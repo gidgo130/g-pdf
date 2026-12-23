@@ -132,7 +132,7 @@ def _check_unreviewed(root: Path, pages: list[int]) -> None:
             types = {"reviewed"}
         if types & {"reviewed", *FLAG_TYPES}:
             reviewed.append(n)
-        elif p.stem in before and _text_sha(p.read_text("utf-8")) != before[p.stem]:
+        elif p.stem in before and _text_sha(p.read_text("utf-8", errors="replace")) != before[p.stem]:
             edited.append(n)
     if not reviewed and not edited:
         return

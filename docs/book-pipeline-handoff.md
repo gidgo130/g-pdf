@@ -1,5 +1,16 @@
 # Handoff: merging the "book prep" pipeline into g-pdf
 
+> **Historical: the plan of 2026-10-20, kept for its measurements and reasoning.** It was
+> not built as sketched. The commands of section 5 (`analyze`, `prepare`, `batch`,
+> `bookmarks`, `export-text`) don't exist, the modules there with a familiar name do other
+> things, and neither `ocrmypdf` nor Ghostscript is used. What was built instead: `split`, `ocr`, `survey`,
+> `apply`, `export`, `structure`, `handoff`, `backup`, and `strip-text`, `fix-sideways`,
+> `toc-bookmarks`, `set-metadata`, `split-chapters` for single files. The
+> [README](../README.md) and `gpdf-cli --help` describe them; the Book Prep menu is the
+> GUI part. There is no compression step, and the window's bookmarks are still read-only.
+> The statements about the app (nothing hand-tested on Windows, page bookmarks) are of
+> that date too: see [`REVIEW_REPORT.md`](../REVIEW_REPORT.md).
+
 Written 2026-10-20 from a chat that (1) built and tested a Colab book-prep script and (2) then read the g-pdf repo.
 Everything marked **[measured]** was run; **[read]** came from reading the repo; **[untested]** is a guess.
 
