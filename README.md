@@ -326,7 +326,9 @@ Tesseract failed on keep their old layer. Links, notes and bookmarks stay.
 `keep_text` and `exclude` write nothing.
 
 `--dry-run` prints the plan. `--only TEXT` limits it to files whose path
-contains TEXT. An existing output needs `--force`. Sources, `catalogue.json`
+contains TEXT. An existing output needs `--force`. Two files with the same
+name (`a\libro.pdf`, `b\Libro.pdf`) would share one output, so both are refused,
+even with `--force`: rename one and survey again. Sources, `catalogue.json`
 and the decisions file are never changed. Each output is recorded in
 `applied.json` in the catalogue folder. The next survey (with `--derived`)
 measures the `_rebuilt.pdf` and shows the decision as **applied**. Exit
@@ -362,7 +364,8 @@ Word lists are used only where the layout cannot decide (hyphens, OCR's "."
 for a hyphen, letter-spacing without measurable gaps). Tick **No dictionary
 fixes** for an entry in the review sheet to turn the word lists off for it,
 for a poet's invented words. `--only TEXT` and `--pages 74-75` (with
-`--only`) are for quick checks; an existing output needs `--force`.
+`--only`) are for quick checks; an existing output needs `--force`. As in
+`apply`, files that would share an output name are refused.
 
 ### Structure and handoff
 

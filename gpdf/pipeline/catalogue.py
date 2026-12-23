@@ -314,6 +314,25 @@ def load_applied(folder) -> dict:
     return d
 
 
+def name_clashes(wanted, written=()) -> dict:
+    """The items of this run that would write a file another source also has: {id: why}.
+    ``wanted`` is [(id, rel, file names)] for the run, ``written`` the same for what earlier
+    runs wrote for sources not in it. Names are compared without case, as Windows does."""
+    owners = {}
+    for id_, rel, names in (*written, *wanted):
+        for n in names:
+            owners.setdefault(n.casefold(), {})[id_] = rel
+    out = {}
+    for id_, _, names in wanted:
+        for n in names:
+            others = [r for i, r in owners[n.casefold()].items() if i != id_]
+            if others:
+                out[id_] = (f"{n} is also the output name of {', '.join(others)}: rename one "
+                            "of the files and survey again")
+                break
+    return out
+
+
 def applied_record(entry, applied) -> dict | None:
     """The latest applied.json record whose output is ``entry``'s working file, with the
     same bytes."""

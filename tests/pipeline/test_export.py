@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -186,3 +187,34 @@ def test_output_inside_a_source_folder_refused(lay, capsys):
     rc = cli.main(["export", "--catalogue", str(lay["cat"]), "--out",
                    str(lay["root"] / "text"), "--dry-run"])
     assert rc == 1 and "inside the source folder" in capsys.readouterr().err
+
+
+def test_two_entries_with_one_output_name_are_refused(tmp_path, capsys):
+    """a/libro.pdf and b/Libro.pdf both gave libro.jsonl: the second replaced the first,
+    and export.json said both were exported."""
+    root, cat, out = tmp_path / "root", tmp_path / "cat", tmp_path / "out"
+    for k, rel in enumerate(("a/libro.pdf", "b/Libro.pdf", "b/otro.pdf")):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        corpus.born_digital(root / rel, pages(2000 + 10 * k))
+    survey.run([root], cat, trial=False)
+    files = {Path(e["rel"]).as_posix(): e for e in catalogue.load(cat)["files"].values()}
+    (cat / catalogue.DECISIONS).write_text(json.dumps({"schema": 1, "files": {
+        e["id"]: {"path": e["path"], "action": "keep_text", "pages": None, "confirmed": True,
+                  "suggestion_action": e["suggestion"]["action"]}
+        for e in files.values()}}), "utf-8")
+    lay_ = {"cat": cat, "out": out}
+    assert run(lay_, "--force") == 2
+    text = capsys.readouterr().out
+    assert "libro.jsonl is also the output name of" in text
+    assert sorted(p.name for p in out.glob("*.txt")) == ["otro.txt"]
+
+    a, b = files["a/libro.pdf"]["id"], files["b/Libro.pdf"]["id"]
+    assert run(lay_, "--only", a) == 0
+    first = (out / "libro.jsonl").read_bytes()
+    capsys.readouterr()
+    assert run(lay_, "--only", b, "--force") == 2
+    assert "is also the output name of" in capsys.readouterr().out
+    assert (out / "libro.jsonl").read_bytes() == first
+    assert set(json.loads((out / "export.json").read_text("utf-8"))["entries"]) == {
+        a, files["b/otro.pdf"]["id"]}
+    assert run(lay_, "--only", a, "--force") == 0             # redoing the first is fine

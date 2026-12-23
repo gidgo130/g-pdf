@@ -263,7 +263,7 @@ def plan(folder, outdir, only=(), force=False) -> list[Item]:
         if catalogue.under(outdir, r["path"]):
             raise ApplyError(f"the output folder {outdir} is inside the source folder "
                              f"{r['path']}; put it elsewhere")
-    items = []
+    items, outs = [], []
     for id_, d in sorted(decisions["files"].items(),
                          key=lambda kv: (files.get(kv[0], {}).get("rel")
                                          or kv[1].get("path") or "").lower()):
@@ -312,6 +312,19 @@ def plan(folder, outdir, only=(), force=False) -> list[Item]:
             it.refused = "the source changed since the survey (hash differs): survey again"
         elif same_file(it.source, out):
             it.refused = "the output would be the source file"
+        else:
+            outs.append((it, out))
+    ours = {it.id for it, _ in outs}
+    written = [(rec["id"], files[rec["id"]]["rel"], [Path(rec["output"]).name])
+               for rec in catalogue.load_applied(folder)["applied"]
+               if rec.get("id") not in ours and rec.get("output")
+               and files.get(rec.get("id"), {}).get("status") == catalogue.PRESENT
+               and os.path.isfile(rec["output"])
+               and catalogue.same_path(Path(rec["output"]).parent, outdir)]
+    clashes = catalogue.name_clashes([(it.id, it.rel, [out.name]) for it, out in outs], written)
+    for it, out in outs:
+        if it.id in clashes:
+            it.refused = clashes[it.id]
         elif out.exists() and not force:
             it.refused = f"{out.name} already exists (pass --force to replace it)"
     return items

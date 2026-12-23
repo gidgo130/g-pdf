@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
@@ -393,3 +394,34 @@ def test_output_folder_inside_a_source_folder_refused(lay, capsys):
     rc = cli.main(["apply", "--catalogue", str(lay["cat"]), "--derived",
                    str(lay["root"] / "out"), "--dry-run"])
     assert rc == 1 and "inside the source folder" in capsys.readouterr().err
+
+
+def test_two_sources_with_one_output_name_are_refused(tmp_path, tess, capsys):
+    """a/libro.pdf and b/Libro.pdf both gave libro_rebuilt.pdf: the second replaced the
+    first, and applied.json named one file for both."""
+    root, cat, out = tmp_path / "root", tmp_path / "cat", tmp_path / "out"
+    for k, rel in enumerate(("a/libro.pdf", "b/Libro.pdf", "b/otro.pdf")):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        text = corpus.prose(900 + k, 110)
+        corpus.scan(root / rel, [(text, corpus.noisy(text, 0.4, k))])
+    survey.run([root], cat, trial=False)
+    files = {Path(e["rel"]).as_posix(): e for e in catalogue.load(cat)["files"].values()}
+    (cat / catalogue.DECISIONS).write_text(json.dumps({"schema": 1, "files": {
+        e["id"]: {"path": e["path"], "action": "rebuild_layer", "pages": "all",
+                  "confirmed": True, "suggestion_action": e["suggestion"]["action"]}
+        for e in files.values()}}), "utf-8")
+    lay_ = {"cat": cat, "out": out}
+    assert run(lay_, "--force") == 2                          # the third file is still done
+    text = capsys.readouterr().out
+    assert "libro_rebuilt.pdf is also the output name of" in text and "2 refused" in text
+    assert [p.name for p in out.glob("*.pdf")] == ["otro_rebuilt.pdf"]
+
+    # one at a time: the first is written, the second can't replace it, even with --force
+    assert run(lay_, "--only", files["a/libro.pdf"]["id"]) == 0
+    first = (out / "libro_rebuilt.pdf").read_bytes()
+    capsys.readouterr()
+    assert run(lay_, "--only", files["b/Libro.pdf"]["id"], "--force") == 2
+    assert "is also the output name of" in capsys.readouterr().out
+    assert (out / "libro_rebuilt.pdf").read_bytes() == first
+    # redoing the first is fine
+    assert run(lay_, "--only", files["a/libro.pdf"]["id"], "--force") == 0

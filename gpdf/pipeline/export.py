@@ -1142,7 +1142,7 @@ def plan(folder, outdir, only=(), pages=None, force=False) -> list[Item]:
                               f"{r['path']}; put it elsewhere")
     if catalogue.under(outdir, folder) and catalogue.same_path(outdir, folder):
         raise ExportError("the output folder is the catalogue folder; put it elsewhere")
-    items = []
+    items, wanted = [], []
     for id_ in sorted(files, key=lambda k: (files[k]["root"].lower(), files[k]["rel"].lower())):
         e = files[id_]
         if not _matches(only, id_, e["rel"]):
@@ -1180,9 +1180,32 @@ def plan(folder, outdir, only=(), pages=None, force=False) -> list[Item]:
         outs = [outdir / f"{it.stem}{s}" for s in SUFFIXES]
         if any(same_file(it.input, o) or same_file(it.source, o) for o in outs):
             it.refused = "an output would be the input file"
+        else:
+            wanted.append((it, outs))
+    ours = {it.id for it, _ in wanted}
+    written = [(id_, files[id_]["rel"], [f"{rec['stem']}{s}" for s in SUFFIXES])
+               for id_, rec in _logged(outdir).items()
+               if id_ not in ours and rec.get("stem")
+               and files.get(id_, {}).get("status") == catalogue.PRESENT
+               and (outdir / f"{rec['stem']}{SUFFIXES[0]}").is_file()]
+    clashes = catalogue.name_clashes(
+        [(it.id, it.rel, [o.name for o in outs]) for it, outs in wanted], written)
+    for it, outs in wanted:
+        if it.id in clashes:
+            it.refused = clashes[it.id]
         elif not force and (old := [o.name for o in outs if o.exists()]):
             it.refused = f"{old[0]} already exists (pass --force to replace it)"
     return items
+
+
+def _logged(outdir) -> dict:
+    """The entries of OUTDIR/export.json ({} if there is none or it can't be read)."""
+    try:
+        old = json.loads((Path(outdir) / EXPORT_LOG).read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    entries = old.get("entries") if isinstance(old, dict) else None
+    return entries if isinstance(entries, dict) else {}
 
 
 def _choose_input(it: Item, e: dict, applied: dict) -> None:
@@ -1220,14 +1243,7 @@ def write_log(outdir, done: list[tuple[Item, dict]], flags: dict) -> Path:
     """OUTDIR/export.json: the tool version and, per entry exported (merged with earlier
     runs), its input file and sha256, the flags used, the counts and the time."""
     path = Path(outdir) / EXPORT_LOG
-    data = {"schema": SCHEMA, "entries": {}}
-    if path.is_file():
-        try:
-            old = json.loads(path.read_text("utf-8"))
-            if isinstance(old, dict) and isinstance(old.get("entries"), dict):
-                data["entries"] = old["entries"]
-        except (OSError, ValueError):
-            pass
+    data = {"schema": SCHEMA, "entries": _logged(outdir)}
     data["tool_version"] = __version__
     data["updated"] = catalogue.now()
     for it, counts in done:
