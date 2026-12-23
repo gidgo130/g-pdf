@@ -526,7 +526,8 @@ gpdf-cli manual-pages --config ... --out ... --dry-run
 `manuals.json` names the source folder (only read), one entry per manual (slug,
 file, maker, model, doctype, doc number, revision, date, control, the shop
 machines it serves, an optional PDF page range, notes) and the files left out
-with the reason. Outputs, replaced whole (temporary file, then rename):
+with the reason. `--pages` redoes only those pages and keeps the manual's other
+records. Outputs (each written to a temporary file, then renamed):
 
 - `<slug>.pages.jsonl`: a `file` record (the entry, the PDF's sha256, page
   count), then one record per page with its label and blocks;

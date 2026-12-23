@@ -313,7 +313,8 @@ def build_parser() -> argparse.ArgumentParser:
     mp.add_argument("--only", metavar="SLUG", nargs="+", default=[],
                     help="only these manuals")
     mp.add_argument("--pages", metavar="RANGE",
-                    help="only these PDF pages (1-based), e.g. 30-35,40; needs --only with one slug")
+                    help="only these PDF pages (1-based), e.g. 30-35,40; needs --only with one "
+                         "slug. The records of the manual's other pages are kept")
     mp.add_argument("--dpi", type=int, default=150, help="figure crops (default 150)")
     mp.add_argument("--dry-run", action="store_true",
                     help="print which files would be processed; write nothing")

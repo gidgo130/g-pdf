@@ -23,6 +23,12 @@ Files are UTF-8; `.jsonl` is one JSON object per line. Every output is written
 to a temporary file and renamed, so a reader never sees half a file. The source
 folder is only read.
 
+A run writes a manual's files anew. With `--pages` it replaces (or adds) the records
+and figures of those pages only and keeps the others, so `<slug>.pages.jsonl`,
+`<slug>.md` and the counts still cover the whole manual. It is refused, and the files
+are left as they were, when the PDF is no longer the one the kept records came from: run
+without `--pages` then.
+
 ## `manuals.json` (the config, not committed)
 
 ```json
@@ -48,6 +54,11 @@ is the Haas control generation (Classic, NGC) or `null`.
  "sha256": "<sha256 of the PDF>", "pages": 96, "processed": [1, 2, ...],
  "made": "2026-10-23T21:00:00+00:00", "made_with": "g-pdf 0.2.0", "dpi": 150}
 ```
+
+`processed` lists the pages the file holds. After a run with `--pages` that kept
+earlier records, `runs` says which run made which pages:
+`[{"pages": [...], "made": ..., "made_with": ..., "dpi": ...}, ...]`; `made`,
+`made_with` and `dpi` are then the last run's.
 
 ## The page record
 
@@ -132,7 +143,7 @@ when it has >= 2 lines and >= 60% of them are code or comment lines:
 
 ## `manual-pages.json`
 
-Per manual: `pdf_pages`, `pages` (processed), `labels` (`text`, `pdf_label`,
+Per manual: `pdf_pages`, `pages` (in the records), `labels` (`text`, `pdf_label`,
 `inferred`, `none`), `figures` (`count`, `mb`), `tables`, `specs`, `warnings`
 (warning blocks), `steps`, `headings`, `paras`, `chars`, `dropped_chars`,
 `stripped_lines`, `overlap_warnings` (pages with one), `pages_with_warnings`,

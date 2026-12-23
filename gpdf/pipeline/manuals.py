@@ -1472,6 +1472,41 @@ def load_config(path: Path) -> dict:
     return cfg
 
 
+def _earlier(path: Path, sha: str) -> tuple[dict, list[dict]] | None:
+    """The file record and page records of an earlier run, for a run of some pages to
+    update; None when there are none. Records of another PDF can't be mixed in: refused."""
+    if not path.is_file():
+        return None
+    try:
+        head, *records = [json.loads(s) for s in path.read_text("utf-8").splitlines() if s.strip()]
+        same = head["sha256"] == sha
+        [r["pdf"] for r in records]
+    except (ValueError, KeyError, TypeError) as e:
+        raise ManualsError(f"can't read {path.name} to update it ({type(e).__name__}): run "
+                           "without --pages to write it anew") from None
+    if not same:
+        raise ManualsError(f"the PDF changed since {path.name} was made, so its other pages "
+                           "can't be kept: run without --pages to replace them all")
+    return head, records
+
+
+def _merge(old: tuple[dict, list[dict]], head: dict, records: list[dict]) -> tuple[dict, list]:
+    """The earlier records with this run's pages replaced or added, in page order. The file
+    record's ``runs`` says which run made which pages."""
+    was, kept = old
+    done = set(head["processed"])
+    kept = [r for r in kept if r["pdf"] not in done]
+    if not kept:
+        return head, records
+    keys = ("made", "made_with", "dpi")
+    left = {r["pdf"] for r in kept}
+    runs = was.get("runs") or [{"pages": sorted(left), **{k: was.get(k) for k in keys}}]
+    runs = [{**r, "pages": [p for p in r["pages"] if p in left]} for r in runs]
+    runs.append({"pages": head["processed"], **{k: head[k] for k in keys}})
+    return ({**head, "processed": sorted(done | left), "runs": [r for r in runs if r["pages"]]},
+            sorted(kept + records, key=lambda r: r["pdf"]))
+
+
 def run(config: Path, out: Path, only: list[str] = (), pages: str | None = None, dpi: int = 150,
         dry_run: bool = False, log=print) -> Result:
     cfg = load_config(config)
@@ -1503,10 +1538,16 @@ def run(config: Path, out: Path, only: list[str] = (), pages: str | None = None,
             log(f"error    {e['slug']}: missing {src}")
             continue
         t1 = time.perf_counter()
+        records_path = out / f"{e['slug']}.pages.jsonl"
         try:
+            sha = sha256_of(src)
             doc = pymupdf.open(str(src))
             only_pages = parse_pages(pages, doc.page_count)
+            in_range = parse_pages(e.get("pages"), doc.page_count)
             doc.close()
+            if only_pages is not None and in_range is not None:
+                only_pages = [i for i in only_pages if i in set(in_range)]
+            earlier = None if only_pages is None else _earlier(records_path, sha)
             if fig_dir.is_dir():
                 for old in fig_dir.glob(f"{e['slug']}_pdf*_f*.png"):
                     m = re.match(rf"{re.escape(e['slug'])}_pdf(\d+)_f\d+\.png$", old.name)
@@ -1517,13 +1558,15 @@ def run(config: Path, out: Path, only: list[str] = (), pages: str | None = None,
             res.errors.append(f"{e['slug']}: {type(ex).__name__}: {ex}")
             log(f"error    {e['slug']}: {type(ex).__name__}: {ex}")
             continue
-        meta["sha256"] = sha256_of(src)
+        meta["sha256"] = sha
         meta["made"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         meta["made_with"] = f"g-pdf {__version__}"
         head = {"type": "file", "manual": e, "sha256": meta["sha256"], "pages": meta["pages"],
                 "processed": meta["processed"], "made": meta["made"], "made_with": meta["made_with"],
                 "dpi": dpi}
-        write_atomic(out / f"{e['slug']}.pages.jsonl",
+        if earlier:
+            head, records = _merge(earlier, head, records)
+        write_atomic(records_path,
                      "\n".join(json.dumps(r, ensure_ascii=False) for r in [head] + records) + "\n")
         write_atomic(out / f"{e['slug']}.md", render_md(e, meta, records))
         stats = _stats(e, meta, records, fig_dir, time.perf_counter() - t1)

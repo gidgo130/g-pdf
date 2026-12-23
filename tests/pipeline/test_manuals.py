@@ -698,12 +698,92 @@ def test_cli_dry_run_and_run_write_only_to_out(tmp_path, capsys):
     assert summary["manuals"]["synth"]["figures"]["count"] == 2
     assert summary["excluded"][0]["file"] == "old.pdf"
     assert list((out / "figures").glob("synth_pdf001_f*.png"))
-    # --pages limits the pages written; --only an unknown slug is an error
-    assert cli.main(["manual-pages", "--config", str(cfg), "--out", str(out), "--only", "synth",
+    # --pages limits the pages processed; --only an unknown slug is an error
+    new = tmp_path / "some"
+    assert cli.main(["manual-pages", "--config", str(cfg), "--out", str(new), "--only", "synth",
                      "--pages", "2-3", "--dpi", "72"]) == 0
-    recs = [json.loads(l) for l in (out / "synth.pages.jsonl").read_text("utf-8").splitlines()]
-    assert [r["pdf"] for r in recs[1:]] == [2, 3]
+    recs = [json.loads(l) for l in (new / "synth.pages.jsonl").read_text("utf-8").splitlines()]
+    assert [r["pdf"] for r in recs[1:]] == [2, 3] and "runs" not in recs[0]
     assert cli.main(["manual-pages", "--config", str(cfg), "--out", str(out), "--only", "nope"]) == 1
+
+
+def _manual(tmp_path, build, **entry):
+    """(PDF, manuals.json, output folder, run(*extra)) for a one-manual config."""
+    pdf, cfg, out = tmp_path / "m.pdf", tmp_path / "manuals.json", tmp_path / "pages"
+    with pymupdf.open() as doc:
+        build(doc)
+        doc.save(str(pdf))
+    cfg.write_text(json.dumps({"source": str(tmp_path), "manuals": [
+        {"slug": "synth", "file": "m.pdf", "pages": None, **entry}]}), "utf-8")
+    return pdf, out, lambda *extra: cli.main(
+        ["manual-pages", "--config", str(cfg), "--out", str(out), "--only", "synth", *extra])
+
+
+def _records(out):
+    head, *recs = [json.loads(s) for s in
+                   (out / "synth.pages.jsonl").read_text("utf-8").splitlines()]
+    return head, recs
+
+
+def _strip(doc):
+    _two_column_page(doc)
+    _numbered_book(doc, n=5)
+    _two_column_page(doc)
+
+
+def test_a_run_of_some_pages_keeps_the_other_records(tmp_path):
+    """A full run, then --pages 2-3: the record used to shrink to the two pages, and the
+    figures of the others stayed without a record."""
+    _, out, run = _manual(tmp_path, _strip)
+    assert run("--dpi", "72") == 0
+    head, before = _records(out)
+    md = (out / "synth.md").read_text("utf-8")
+    figs = {p.name: p.read_bytes() for p in (out / "figures").iterdir()}
+    summary = json.loads((out / "manual-pages.json").read_text("utf-8"))["manuals"]["synth"]
+    assert [r["pdf"] for r in before] == [1, 2, 3, 4, 5, 6, 7] and "runs" not in head
+
+    assert run("--pages", "2-3,7", "--dpi", "144") == 0
+    head2, after = _records(out)
+    assert after == before and head2["processed"] == head["processed"]
+    assert [(r["pages"], r["dpi"]) for r in head2["runs"]] == [([1, 4, 5, 6], 72), ([2, 3, 7], 144)]
+    new = {p.name: p.read_bytes() for p in (out / "figures").iterdir()}
+    assert set(new) == set(figs)
+    assert {n for n in new if new[n] != figs[n]} == {n for n in figs if "_pdf007_" in n} != set()
+    assert (out / "synth.md").read_text("utf-8").split("## pdf", 1)[1] == md.split("## pdf", 1)[1]
+    s = json.loads((out / "manual-pages.json").read_text("utf-8"))["manuals"]["synth"]
+    assert (s["pages"], s["figures"]["count"], s["chars"]) == (
+        7, summary["figures"]["count"], summary["chars"])
+
+    assert run("--pages", "1-3", "--dpi", "100") == 0             # a third run
+    assert [(r["pages"], r["dpi"]) for r in _records(out)[0]["runs"]] == [
+        ([4, 5, 6], 72), ([7], 144), ([1, 2, 3], 100)]
+    assert run("--dpi", "72") == 0                                # a full run starts afresh
+    assert "runs" not in _records(out)[0] and _records(out)[1] == before
+
+
+def test_a_run_of_some_pages_adds_pages_not_there_yet(tmp_path):
+    _, out, run = _manual(tmp_path, _strip)
+    assert run("--pages", "4-5", "--dpi", "72") == 0
+    assert run("--pages", "2", "--dpi", "72") == 0
+    head, recs = _records(out)
+    assert [r["pdf"] for r in recs] == head["processed"] == [2, 4, 5]
+
+
+def test_a_run_of_some_pages_is_refused_when_the_pdf_changed(tmp_path, capsys):
+    pdf, out, run = _manual(tmp_path, _strip)
+    assert run("--dpi", "72") == 0
+    before = {p: p.read_bytes() for p in out.rglob("*") if p.is_file()
+              and p.name != "manual-pages.json"}
+    with open(pdf, "ab") as f:
+        f.write(b"\n% a new revision\n")
+    assert run("--pages", "1", "--dpi", "72") == 1
+    assert "the PDF changed since synth.pages.jsonl was made" in capsys.readouterr().out
+    assert {p: p.read_bytes() for p in before} == before
+    assert run("--dpi", "72") == 0                                # all pages: fine
+    (out / "synth.pages.jsonl").write_text("{", "utf-8")
+    assert run("--pages", "1", "--dpi", "72") == 1
+    assert "can't read synth.pages.jsonl" in capsys.readouterr().out
+    assert run("--dpi", "72") == 0
 
 
 # ---------------------------------------------------------------------------- coverage
