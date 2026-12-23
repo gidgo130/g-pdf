@@ -482,6 +482,36 @@ class PdfDocument(QObject):
         self.page_changed.emit(index)
         self.state_changed.emit()
 
+    def _reorder(self, order: Sequence[int]) -> None:
+        """Put the pages in ``order`` (new page i = page ``order[i]`` now) by
+        rewriting the page tree as one flat list of the same page objects.
+        ``Document.select`` would also rebuild the catalog, dropping the form,
+        attachments, page labels, XMP, language and viewer settings, and trim
+        the structure tree. Page labels belong to positions: the numbering
+        runs on in order, and a moved page takes the label of its new place."""
+        raw = self.raw
+        pdf = pymupdf._as_pdf_document(raw)
+        pages = [raw.page_xref(i) for i in range(raw.page_count)]
+        for x in pages:  # what a page inherited from the branch it leaves
+            pymupdf.mupdf.pdf_flatten_inheritable_page_items(
+                pymupdf.mupdf.pdf_new_indirect(pdf, x, 0))
+        cat = raw.pdf_catalog()
+        kind, value = raw.xref_get_key(cat, "Pages")
+        if kind == "xref":
+            root = int(value.split()[0])
+        else:  # inline in the catalog: not valid, but MuPDF opens it
+            root = raw.get_new_xref()
+            raw.update_object(root, "<</Type/Pages>>")
+            raw.xref_set_key(cat, "Pages", f"{root} 0 R")
+        kids = " ".join(f"{pages[i]} 0 R" for i in order)
+        raw.xref_set_key(root, "Kids", f"[{kids}]")
+        raw.xref_set_key(root, "Count", str(len(pages)))
+        for x in pages:
+            raw.xref_set_key(x, "Parent", f"{root} 0 R")
+        if pdf.m_internal.rev_page_map:  # MuPDF's page lookup table
+            pymupdf.mupdf.ll_pdf_drop_page_tree(pdf.m_internal)
+        raw._reset_page_refs()
+
     def _extract_bytes(self, indices: Sequence[int]) -> bytes:
         """A standalone PDF holding just these pages (ascending index order)."""
         out = pymupdf.open()

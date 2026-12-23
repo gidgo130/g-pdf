@@ -40,11 +40,11 @@ class ReorderCommand(Command):
             self.inverse[old] = new
 
     def do(self) -> None:
-        self.owner._raw.select(self.order)
+        self.owner._reorder(self.order)
         self.owner._structure_changed()
 
     def undo(self) -> None:
-        self.owner._raw.select(self.inverse)
+        self.owner._reorder(self.inverse)
         self.owner._structure_changed()
 
 
