@@ -43,9 +43,6 @@ g-pdf is a local PDF workstation: PySide6 (Qt) + PyMuPDF, AGPL-3.0-or-later.
   and relinks the same objects. This uses PyMuPDF privates (`_delete_page`,
   `_remove_toc_item`, `_reset_page_refs`, `mupdf.pdf_insert_page`); covered by tests,
   re-check if the PyMuPDF pin changes.
-- Never call `select()` on an open document (it rebuilds the catalog: form, attachments and
-  labels go) or bare `insert_pdf` (it drops layer states, so hidden content shows): use
-  `PdfDocument._reorder` and `gpdf.layers.insert_pages`. Both use PyMuPDF privates too.
 - Tests monkeypatch `QMessageBox`; a new modal dialog on a tested code path will hang the
   suite. Keep a Python reference to any `QMimeData` passed to a `QDropEvent`, or it segfaults.
 - Read-aloud must stay fully offline: no network or AI in the speech path.
