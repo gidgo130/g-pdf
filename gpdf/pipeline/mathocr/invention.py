@@ -39,6 +39,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from gpdf.pipeline.mathocr.pages import page_files
+
 FLAG_TYPE = "invention_suspect"
 THRESHOLD_LAYER = 0.6
 THRESHOLD_TESS = 0.6
@@ -339,7 +341,7 @@ def check_export(export, source=None, tesseract_exe=None, lang: str = "eng",
             raise InventionError(str(e)) from None
         tess = None
         notices.append(f"no Tesseract: pages without a usable text layer stay unchecked ({e})")
-    mds = {int(p.stem[1:]): p.read_text("utf-8") for p in sorted(pages_dir.glob("p[0-9][0-9][0-9].md"))}
+    mds = {int(p.stem[1:]): p.read_text("utf-8") for p in page_files(pages_dir)}
     pages, doc = open_source(source, meta, ddjvu)
     try:
         res = check_pages(mds, pages, tess, lang, th)

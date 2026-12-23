@@ -26,6 +26,7 @@ from pathlib import Path
 from gpdf.pipeline.manuals import ManualsError, parse_pages, write_atomic
 from gpdf.pipeline.mathocr import align
 from gpdf.pipeline.mathocr import latex as L
+from gpdf.pipeline.mathocr.pages import page_files, page_key
 
 MARKER_RE = re.compile(r'<!-- page printed="([^"]*)" file="(\d+)" -->'
                        r'|<!-- page printed="([^"]*)" file="(\d*)" src="([^"]+)" -->')
@@ -107,7 +108,7 @@ def read_pages(src) -> tuple[dict[str, str], dict[str, list], Path | None]:
         folder = src.parent
     elif src.is_dir():
         folder = src / "pages" if (src / "pages").is_dir() else src
-        mds = {p.stem: p.read_text("utf-8") for p in sorted(folder.glob("p[0-9][0-9][0-9].md"))}
+        mds = {p.stem: p.read_text("utf-8") for p in page_files(folder)}
         if not mds and (folder / "text.md").is_file():
             mds = _pages_from_text((folder / "text.md").read_text("utf-8"))
         folder = src
@@ -144,7 +145,7 @@ def load_units(mds: dict[str, str], flags: dict[str, list],
     this side's own flags) says the page continues the previous one."""
     links = link_points(mds, flags) if links is None else links
     units = {}
-    for stem in sorted(mds):
+    for stem in sorted(mds, key=page_key):
         md = mds[stem]
         disp, inline, prose = L.extract(md)
         items = [dict(align.unit(raw, trail), page=stem) for raw, trail in disp]
@@ -152,7 +153,7 @@ def load_units(mds: dict[str, str], flags: dict[str, list],
         units[stem] = {"items": items, "inline": [L.norm_str(L.tokens(x)) for x in inline],
                        "prose": L.prose_norm(prose), "md": md,
                        "printed": marker_printed(m) if m else None, "flags": flags.get(stem, [])}
-    stems = sorted(units)
+    stems = sorted(units, key=page_key)
     for a, b in zip(stems, stems[1:]):
         if FILE_STEM.fullmatch(a) and FILE_STEM.fullmatch(b) and int(b[1:]) == int(a[1:]) + 1 and b in links:
             ia, ib = units[a]["items"], units[b]["items"]
@@ -243,7 +244,7 @@ def scope_cut(ref_mds: dict, ref_flags: dict,
     "[… not transcribed …]" placeholders, the candidate cut after the block that aligns with
     the reference's last one, and one record per such page."""
     ref_out, out, cuts = dict(ref_mds), dict(cand_mds), []
-    for stem in sorted(ref_mds):
+    for stem in sorted(ref_mds, key=page_key):
         text = scope_flag(ref_flags.get(stem, []))
         if text is None or stem not in cand_mds:
             continue
@@ -547,7 +548,7 @@ def write_report(path: Path, summary: dict, res: dict, recall: dict | None) -> N
     L_ += ["", f"## Near-misses (1-3 token edits): {len(near)} "
            f"({sum(not x['cosmetic'] for x in near)} value-changing, "
            f"{sum(x['cosmetic'] for x in near)} cosmetic)", ""]
-    for x in sorted(near, key=lambda x: (x["cosmetic"], x["page"])):
+    for x in sorted(near, key=lambda x: (x["cosmetic"], page_key(x["page"]))):
         kind = "cosmetic" if x["cosmetic"] else "VALUE-CHANGING"
         L_ += [f"- **{x['page']}** tag {x['ref_tag'] or '—'} (cand tag {x['cand_tag'] or '—'}) · {kind} "
                f"· edits: " + "; ".join(f"{t} `{a}`→`{b}`" for t, a, b in x["diffs"]),

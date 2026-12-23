@@ -35,6 +35,7 @@ from pathlib import Path
 
 from gpdf.pipeline.manuals import write_atomic
 from gpdf.pipeline.mathocr import latex as L
+from gpdf.pipeline.mathocr.pages import page_files
 
 ACTIONS = ("accept", "replace", "flag")
 TAG_LINE = re.compile(r"\n\\tag\*?\{[^{}\n]*\}")
@@ -419,8 +420,8 @@ def _apply_runs(d: dict, md: str) -> tuple[str, str | None]:
 
 
 def rebuild_text(root: Path) -> None:
-    pages = sorted((Path(root) / "pages").glob("p[0-9][0-9][0-9].md"))
-    write_atomic(Path(root) / "text.md", "\n".join(p.read_text("utf-8") for p in pages))
+    write_atomic(Path(root) / "text.md", "\n".join(
+        p.read_text("utf-8") for p in page_files(Path(root) / "pages")))
 
 
 def report(rep: Report) -> str:

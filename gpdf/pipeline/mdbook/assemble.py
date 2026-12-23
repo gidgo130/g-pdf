@@ -47,6 +47,7 @@ from pathlib import Path
 
 import pymupdf
 
+from gpdf.pipeline.mathocr.pages import page_key
 from gpdf.pipeline.mdbook.extras import banner_check, chunks_found, page_extras, squash, vocab_of
 
 MARK = re.compile(r'^<!-- page printed="([^"]*)" file="(\d+)" -->\s*$')
@@ -159,7 +160,7 @@ def read_pages(export) -> dict:
     folder = Path(export) / "pages"
     if not folder.is_dir():
         raise MdBookError(f"{export} is not a math-export folder (no pages folder)")
-    for f in sorted(folder.glob("p*.md")):
+    for f in sorted(folder.glob("p*.md"), key=lambda f: page_key(f.stem)):
         text = f.read_text(encoding="utf-8")
         flags_f = f.with_suffix(".flags.json")
         flags = json.loads(flags_f.read_text(encoding="utf-8")) if flags_f.exists() else []

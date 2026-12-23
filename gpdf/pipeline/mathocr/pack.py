@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 
 from gpdf.pipeline.manuals import ManualsError, parse_pages, write_atomic
+from gpdf.pipeline.mathocr.pages import page_files
 
 DISPLAY_KINDS = ("disagree", "marker", "style", "identity", "stack", "tag",
                  "missing_display", "syntax")
@@ -76,7 +77,7 @@ def fill(text: str, **fields) -> str:
 def chapters(pages_dir: Path) -> dict[int, str]:
     """{file page: the chapter heading in force there} (pages before any: "")."""
     out, current = {}, ""
-    for p in sorted(pages_dir.glob("p[0-9][0-9][0-9].md")):
+    for p in page_files(pages_dir):
         md = p.read_text("utf-8")
         heads = HEADING_RE.findall(md)
         first = HEADING_RE.search(md)

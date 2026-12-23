@@ -32,6 +32,7 @@ from pathlib import Path, PureWindowsPath
 
 from gpdf.pipeline.manuals import write_atomic
 from gpdf.pipeline.mathocr import latex as L
+from gpdf.pipeline.mathocr.pages import page_files
 from gpdf.pipeline.mathocr.review import FLAG_TYPES
 
 REVIEWED = ("flagged", "replaced", "reviewed_accept")
@@ -341,7 +342,7 @@ def write(export, out=None, reviewer: str | None = None, meta=None, review_dirs=
     idents = _jsonl(root / "identities.jsonl")
     extra = _sampled_accepts(review_dirs)
     recs, ambiguous, split, partial = [], [], [], []
-    for p in sorted(pages_dir.glob("p[0-9][0-9][0-9].md")):
+    for p in page_files(pages_dir):
         file = int(p.stem[1:])
         fp = p.with_suffix(".flags.json")
         flags = json.loads(fp.read_text("utf-8")) if fp.is_file() else []

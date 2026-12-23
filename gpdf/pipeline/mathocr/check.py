@@ -22,6 +22,7 @@ from pathlib import Path
 
 from gpdf.pipeline.manuals import write_atomic
 from gpdf.pipeline.mathocr import latex as L
+from gpdf.pipeline.mathocr.pages import page_files, page_key
 
 KINDS = ("display_delimiters", "inline_delimiters", "single_backslash_break", "no_row_breaks",
          "braces", "begin_end", "left_right", "control_character", "escape_fragment", "flags_json",
@@ -163,9 +164,9 @@ def check_pages(folder) -> dict:
         return _result(folder, len(marks), problems)
     if not folder.is_dir():
         raise CheckError(f"{folder} not found")
-    if (folder / "pages").is_dir() and not list(folder.glob("p[0-9][0-9][0-9].md")):
+    if (folder / "pages").is_dir() and not page_files(folder):
         folder = folder / "pages"
-    pages = sorted(folder.glob("p[0-9][0-9][0-9].md"))
+    pages = page_files(folder)
     if not pages:
         raise CheckError(f"no pNNN.md pages in {folder}")
     problems = []
@@ -193,6 +194,6 @@ def report(res: dict) -> str:
     lines = [f"{res['pages']} pages, {len(res['problems'])} problem(s)"]
     for k, n in res["counts"].items():
         if n:
-            where = sorted({x["page"] for x in res["problems"] if x["kind"] == k})
+            where = sorted({x["page"] for x in res["problems"] if x["kind"] == k}, key=page_key)
             lines.append(f"{k}: {n} ({', '.join(where)})")
     return "\n".join(lines)
