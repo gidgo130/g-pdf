@@ -284,11 +284,18 @@ def test_timeout_skips_the_formula(monkeypatch):
 
 
 def test_the_deadline_stops_a_formula_inside_its_integrals(monkeypatch):
-    monkeypatch.setattr(I, "TIME_LIMIT", 0.002)
-    t0 = __import__("time").monotonic()
-    r = check(r"f(x) = \frac{1}{\Gamma(\alpha)} \beta^{\alpha} x^{\alpha - 1} e^{-\beta x}")
+    # counted in readings of the clock, not in seconds: the first formula of a process waits
+    # for SymPy to load (0.7 s here, more on a busy machine), before the deadline is set
+    tex = r"f(x) = \frac{1}{\Gamma(\alpha)} \beta^{\alpha} x^{\alpha - 1} e^{-\beta x}"
+    reads, clock = [], counting_clock(1e-4)
+    monkeypatch.setattr(I, "_clock", lambda: reads.append(1) or clock())
+    assert check(tex).status == "passed"
+    whole = len(reads)
+    reads.clear()
+    monkeypatch.setattr(I, "TIME_LIMIT", 0.002)              # 20 evaluations
+    r = check(tex)
     assert (r.status, r.reason) == ("skipped", "timeout")
-    assert __import__("time").monotonic() - t0 < 1.0        # it did not finish the work
+    assert len(reads) <= 25 < whole / 10                     # it did not finish the work
 
 
 def test_a_double_exponential_density_finishes():
