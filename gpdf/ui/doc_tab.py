@@ -67,12 +67,13 @@ def _write_error(exc: Exception) -> str:
     return str(exc) or type(exc).__name__
 
 
-def _is_open(path: Path) -> bool:
-    """True if a tab of any window holds this file."""
+def _is_open(path: Path, but: DocumentTab | None = None) -> bool:
+    """True if a tab of any window (other than ``but``) holds this file."""
     def key(p):
         return os.path.normcase(os.path.realpath(p))
 
-    return any(isinstance(w, DocumentTab) and w.document.is_open and key(w.path) == key(path)
+    return any(isinstance(w, DocumentTab) and w is not but and w.document.is_open
+               and key(w.path) == key(path)
                for w in QApplication.allWidgets())
 
 
@@ -328,6 +329,10 @@ class DocumentTab(QWidget):
             return False
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
+        if _is_open(Path(path), but=self):  # that tab would go on showing the old document
+            self.show_error(f"{Path(path).name} is open in {APP_NAME}. Choose another name, "
+                            "or close its tab first.")
+            return False
         if not self._confirm_signed():
             return False
         return self._save_to(path)

@@ -336,3 +336,25 @@ def test_extract_reports_a_failed_write(qapp, make_pdf, extract, tmp_path, monke
     assert target.read_bytes() == b"keep"
     fail_writes(monkeypatch, target, RuntimeError("code=7: bad xref"))
     assert extract(tab, target) == ["Couldn't save locked.pdf: code=7: bad xref."]
+
+
+@pytest.mark.parametrize("where", ["same window", "other window"])
+def test_save_as_refuses_a_file_open_in_another_tab(dirty, make_pdf, monkeypatch, where):
+    """#33: that tab would go on showing the document just overwritten."""
+    win, tab, own = dirty
+    target = make_pdf("other.pdf")
+    (win if where == "same window" else win.new_window()).open_path(target)
+    was, shown = target.read_bytes(), []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                        lambda *a, **k: (str(target).upper(), ""))
+    assert tab.save_as() is False
+    assert target.read_bytes() == was and tab.document.is_dirty and tab.document.path == own
+    assert len(shown) == 1 and "is open in g-pdf" in shown[0]
+
+
+def test_save_as_onto_its_own_file_still_works(dirty, monkeypatch):
+    _, tab, path = dirty
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(path), ""))
+    assert tab.save_as() is True
+    assert not tab.document.is_dirty and tab.document.path == path
