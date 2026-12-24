@@ -142,3 +142,66 @@ def test_a_move_keeps_page_objects_and_tokens(qapp, tmp_path):
         assert [doc.page_token(i) for i in range(5)] == tokens
     finally:
         doc.close()
+
+
+@pytest.mark.parametrize("gone", [[0], [2], [3], [4], [1, 2], [2, 3], [3, 4], [0, 1, 2]])
+def test_undoing_a_delete_keeps_size_and_rotation(qapp, tmp_path, gone):
+    """#34: pages 4-5 inherit both from their branch of the page tree, page 3 has no
+    /Rotate at all; undo may put any of them back under the other branch."""
+    doc = PdfDocument(rich_pdf(tmp_path / "in.pdf"))
+    try:
+        before = state(doc.raw)
+        for _ in range(2):  # and again after a redo
+            doc.delete_pages(gone)
+            doc.undo()
+            assert state(doc.raw) == before
+        doc.save_as(tmp_path / "out.pdf")
+    finally:
+        doc.close()
+    with pymupdf.open(tmp_path / "out.pdf") as out:
+        assert state(out)["looks"] == before["looks"]
+
+
+def test_undoing_a_delete_gives_a_page_no_crop_box_from_another_branch(qapp, tmp_path):
+    """A page without a /CropBox must not take the one of the branch it comes back to."""
+    path = rich_pdf(tmp_path / "in.pdf")
+    with pymupdf.open(path) as raw:
+        branch = int(raw.xref_get_key(raw.page_xref(3), "Parent")[1].split()[0])
+        raw.xref_set_key(branch, "CropBox", "[10 10 100 100]")
+        raw.saveIncr()
+    doc = PdfDocument(path)
+    try:
+        before = [(tuple(p.rect), p.rotation) for p in doc.raw]
+        doc.delete_pages([2])
+        doc.undo()
+        assert [(tuple(p.rect), p.rotation) for p in doc.raw] == before
+    finally:
+        doc.close()
+
+
+@pytest.mark.parametrize("gone", [[0], [2], [1, 2], [0, 1, 2, 3]])
+def test_undoing_a_delete_keeps_page_labels_in_a_tree(qapp, tmp_path, gone):
+    """#38: MuPDF shifts the label ranges on delete and on insert, and the two don't cancel
+    out. Here the ranges are in objects of their own."""
+    path = rich_pdf(tmp_path / "in.pdf")
+    with pymupdf.open(path) as raw:
+        top, kid = raw.get_new_xref(), raw.get_new_xref()
+        raw.update_object(top, f"<</Kids[{kid} 0 R]>>")
+        raw.update_object(kid, "<</Limits[0 2]/Nums[0<</S/r>>2<</S/D/P(A-)/St 7>>]>>")
+        raw.xref_set_key(raw.pdf_catalog(), "PageLabels", f"{top} 0 R")
+        raw.saveIncr()
+    doc = PdfDocument(path)
+    try:
+        def labels():
+            return [p.get_label() for p in doc.raw]
+        assert labels() == ["i", "ii", "A-7", "A-8", "A-9"]
+        doc.delete_pages(gone)
+        less = labels()
+        doc.undo()
+        assert labels() == ["i", "ii", "A-7", "A-8", "A-9"]
+        doc.redo()
+        assert labels() == less
+        doc.undo()
+        assert labels() == ["i", "ii", "A-7", "A-8", "A-9"]
+    finally:
+        doc.close()

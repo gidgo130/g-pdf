@@ -15,6 +15,7 @@ Undo strategies, cheapest first:
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Callable, Sequence
 
 import pymupdf
@@ -70,6 +71,28 @@ class RotateCommand(Command):
         self._apply(self.old)
 
 
+def _page_labels(raw: pymupdf.Document) -> tuple[str, list[tuple[int, str]]]:
+    """The catalog's /PageLabels and every object it refers to, as written. MuPDF shifts the
+    label ranges when a page goes or comes, and the two don't cancel out."""
+    source = raw.xref_get_key(raw.pdf_catalog(), "PageLabels")[1]
+    objects: dict[int, str] = {}
+    todo = [source]
+    while todo:
+        for n in map(int, re.findall(r"(\d+) 0 R", todo.pop())):
+            if n not in objects and 0 < n < raw.xref_length():
+                objects[n] = raw.xref_object(n, compressed=True)
+                todo.append(objects[n])
+    return source, list(objects.items())
+
+
+def _restore_page_labels(raw: pymupdf.Document, labels) -> None:
+    source, objects = labels
+    for xref, text in objects:
+        raw.update_object(xref, text)
+    if raw.xref_get_key(raw.pdf_catalog(), "PageLabels")[1] != source:
+        raw.xref_set_key(raw.pdf_catalog(), "PageLabels", source)
+
+
 class DeleteCommand(Command):
     """Unlink pages from the page tree and keep the page objects alive, so
     undo puts the very same objects back (bookmarks, links, named
@@ -92,6 +115,7 @@ class DeleteCommand(Command):
         self.xrefs: list[int] = []
         self.outline: list[tuple[int, str]] = []  # (item xref, its source)
         self.annots: list[tuple[int, str]] = []  # (page xref, /Annots as written)
+        self.labels = None  # the page labels as they were (_page_labels)
 
     def do(self) -> None:
         from gpdf.core.document import annot_xrefs
@@ -123,6 +147,9 @@ class DeleteCommand(Command):
                 pxref, "Annots",
                 "[" + " ".join(f"{x} 0 R" for x in keep) + "]" if keep else "null",
             )
+        for x in self.xrefs:
+            self._keep_inherited(x)
+        self.labels = _page_labels(raw)
         for i in reversed(self.indices):
             raw._delete_page(i)
         raw._reset_page_refs()
@@ -130,6 +157,19 @@ class DeleteCommand(Command):
             len(value) for _, value in self.annots
         )
         self.owner._structure_changed()
+
+    def _keep_inherited(self, xref: int) -> None:
+        """Write the size, rotation and resources the page inherits into the page itself:
+        ``undo`` may put it back under another branch of the page tree, with other values
+        (#34). What it inherits from nowhere gets the default, for the same reason."""
+        raw = self.owner._raw
+        pymupdf.mupdf.pdf_flatten_inheritable_page_items(
+            pymupdf.mupdf.pdf_new_indirect(pymupdf._as_pdf_document(raw), xref, 0))
+        for key, default in (("MediaBox", "[0 0 612 792]"), ("Resources", "<<>>"), ("Rotate", "0")):
+            if raw.xref_get_key(xref, key)[0] == "null":
+                raw.xref_set_key(xref, key, default)
+        if raw.xref_get_key(xref, "CropBox")[0] == "null":
+            raw.xref_set_key(xref, "CropBox", raw.xref_get_key(xref, "MediaBox")[1])
 
     def undo(self) -> None:
         raw = self.owner._raw
@@ -145,6 +185,7 @@ class DeleteCommand(Command):
             raw.update_object(ox, src)
         for pxref, value in self.annots:
             raw.xref_set_key(pxref, "Annots", value)
+        _restore_page_labels(raw, self.labels)
         self.owner._structure_changed()
 
 
