@@ -30,6 +30,8 @@ g-pdf is a local PDF workstation: PySide6 (Qt) + PyMuPDF, AGPL-3.0-or-later.
   anything else instead of doing it. For changes over ~30 lines, state a 2–3 line plan
   and wait for approval.
 - Keep `REVIEW_REPORT.md` tables up to date when a finding is fixed or a manual test runs.
+  Known bugs that nobody has fixed yet are its rows marked **Open**; read them before you
+  touch saving, page delete/undo, extract or layers.
 - Read `ATLAS_LESSONS.md` (local, uncommitted) before working on book-processing, OCR or
   batch-output code; treat it as guidance, not rules.
 
@@ -43,6 +45,10 @@ g-pdf is a local PDF workstation: PySide6 (Qt) + PyMuPDF, AGPL-3.0-or-later.
   and relinks the same objects. This uses PyMuPDF privates (`_delete_page`,
   `_remove_toc_item`, `_reset_page_refs`, `mupdf.pdf_insert_page`); covered by tests,
   re-check if the PyMuPDF pin changes.
+- Never move pages with `Document.select()` or copy them with a bare `Document.insert_pdf()`.
+  `select` rebuilds the catalog (form, attachments, page labels and XMP are gone, also after
+  undo); `insert_pdf` drops the layers' states, so hidden content shows. Use
+  `PdfDocument._reorder` and `layers.insert_pages` (`gpdf/layers.py`).
 - Tests monkeypatch `QMessageBox`; a new modal dialog on a tested code path will hang the
   suite. Keep a Python reference to any `QMimeData` passed to a `QDropEvent`, or it segfaults.
 - Read-aloud must stay fully offline: no network or AI in the speech path.

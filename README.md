@@ -479,7 +479,7 @@ a one-line tip. Set `GPDF_NO_AUTO_BACKUP=1` to turn the automatic backup off.
 Setting it up (once):
 
 1. In PowerShell, find your OneDrive folder: `echo $env:OneDriveCommercial`
-   (the TU account). If that prints nothing, use `$env:OneDrive` in place of
+   (a work or school account). If that prints nothing, use `$env:OneDrive` in place of
    `$env:OneDriveCommercial` below.
 2. Set the variable for your user:
    `[Environment]::SetEnvironmentVariable("GPDF_BACKUP_DIR", "$env:OneDriveCommercial\g-pdf-backups", "User")`
