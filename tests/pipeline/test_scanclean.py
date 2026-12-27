@@ -325,6 +325,57 @@ def test_image_placed_at_an_angle_counts_towards_the_turn(tmp_path):
         assert abs(shown_skew(a[1])[0]) < 0.15 and abs(shown_skew(b[1])[0]) < 0.15
 
 
+def placed_book(path):
+    """Two pages placed 0.7 and 1.5 degrees off: the first with its print tilted the other
+    way by 1.0 (shown about 0.3 off), the second with straight print (shown 1.5 off)."""
+    dark, *_ = synth.typeset(synth.ENGLISH)
+    doc = pymupdf.open()
+    for tilt, off in ((-1.0, 0.7), (0.0, 1.5)):
+        page = doc.new_page(width=synth.OCR_W, height=synth.OCR_H)
+        ink = synth.to_black(synth.rotate(dark, tilt)[0] if tilt else dark)
+        synth.place(page, synth.g4(doc, ink),
+                    pymupdf.Matrix(synth.OCR_W, 0, 0, synth.OCR_H, 0, 0) * pymupdf.Matrix(off))
+    doc.save(path)
+
+
+def test_every_cleaned_page_is_measured_as_shown(tmp_path, capsys):
+    src, out = tmp_path / "a.pdf", tmp_path / "a-clean.pdf"
+    placed_book(src)
+    assert cli.main(["scan-clean", str(src), "-o", str(out)]) == 0
+    report = json.loads(out.with_name("a-clean.scan-clean.json").read_text("utf-8"))
+    assert report["summary"]["more_crooked"] == [] and report["summary"]["still_crooked"] == []
+    assert all(abs(r["shown_skew"]) < 0.15 and r["shown_conf"] > 3 for r in report["pages"])
+    assert "crooked" not in capsys.readouterr().out
+    assert cli.main(["scan-clean", str(src), "-o", str(out), "--force", "--no-deskew"]) == 0
+    report = json.loads(out.with_name("a-clean.scan-clean.json").read_text("utf-8"))
+    assert report["summary"]["more_crooked"] == [] and report["summary"]["still_crooked"] == []
+    assert "shown_skew" not in report["pages"][0]                    # nothing was turned
+
+
+def test_a_turn_that_leaves_a_page_more_crooked_is_listed(tmp_path, monkeypatch, capsys):
+    """The turn is taken from the stored print; what counts is the page as shown. With the
+    placing angle left out of the turn, the first page ends further off than it was and the
+    second stays as crooked as it is: the rendering of the written file shows both."""
+    real = clean._turns
+
+    def blind(page, info):
+        found = real(page, info)
+        return found and (found[0], 0.0)
+
+    monkeypatch.setattr(clean, "_turns", blind)
+    src, out = tmp_path / "a.pdf", tmp_path / "a-clean.pdf"
+    placed_book(src)
+    assert cli.main(["scan-clean", str(src), "-o", str(out)]) == 2
+    summary = json.loads(out.with_name("a-clean.scan-clean.json").read_text("utf-8"))["summary"]
+    (more,), (still,) = summary["more_crooked"], summary["still_crooked"]
+    assert more["page"] == 1 and abs(abs(more["before"]) - 0.3) < 0.1 and abs(abs(more["after"]) - 0.7) < 0.1
+    assert still["page"] == 2 and abs(abs(still["skew"]) - 1.5) < 0.1
+    with pymupdf.open(out) as b:
+        assert abs(abs(shown_skew(b[0])[0]) - 0.7) < 0.1             # what the list says is so
+    text = capsys.readouterr().out
+    assert "more crooked" in text and "p. 1 (" in text and "still over 0.25" in text
+
+
 def test_page_with_a_link_is_cleaned_but_not_turned(tmp_path):
     doc = pymupdf.open()
     page, _ = one_bit_page(doc, tilt=1.0, edge=True)
@@ -548,6 +599,8 @@ def test_exit_code_and_summary_keys():
     assert clean.exit_code({"summary": summary}) == 0
     for k in clean.LOOK:
         assert clean.exit_code({"summary": {**summary, k: [{"page": 1}]}}) == 2
+    assert "more_crooked" in clean.LOOK
+    assert clean.exit_code({"summary": {**summary, "still_crooked": [{"page": 1}]}}) == 0
 
 
 def test_snap_dpi_and_holes():

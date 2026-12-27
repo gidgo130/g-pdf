@@ -222,6 +222,12 @@ Any of the first two gives exit code 2. `--samples DIR` writes before and after
 pictures of the pages most worth a look and sheets of the removed pieces. Without
 `-o` only the report and the pictures are written, so try a few pages first.
 
+The turn is worked out from the stored picture, so the result is measured
+separately: every cleaned page of the written file is rendered and its skew
+read as a reader sees it. A page that stands more crooked than before its turn
+is listed (exit code 2), and so is a page still over `--min-turn` that was
+not held back for a stated reason.
+
 What is cleaned depends on how a page is stored:
 
 - **1-bit pages:** dark edges, streaks and dust in the margin. `--edge-lines`

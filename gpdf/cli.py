@@ -102,7 +102,8 @@ reviewed (or spreads could not be split), OCR failed on some pages, the survey c
 not read a file or run a trial page, apply or export refused a file, structure could
 not read a working file (not found, or changed since the export), handoff skipped an
 entry, toc-bookmarks placed an entry only weakly, fix-sideways found no page to turn,
-scan-clean removed something that may be print (words that lost ink, glyph-sized pieces),
+scan-clean removed something that may be print (words that lost ink, glyph-sized pieces)
+or left a page more crooked than it was,
 md-assemble found pages the export lacks or other Markdown files in its folder,
 md-check-formulas found numbers not on their page, md-index found a link that leads
 nowhere, or library-copy left a file out (its source is missing, or a different file has
@@ -863,7 +864,11 @@ def build_parser() -> argparse.ArgumentParser:
                                     "away from the edge give exit code 2: look at them, a "
                                     "rule may have taken print for an edge (a printed rule "
                                     "or ornament in the outer margin, clear of the text, "
-                                    "looks like one). Without -o, only the "
+                                    "looks like one). Every cleaned page of the written "
+                                    "file is then rendered and its skew measured as a reader "
+                                    "sees it: a page left more crooked than before its turn "
+                                    "also gives exit code 2, and pages still over --min-turn "
+                                    "are listed. Without -o, only the "
                                     "report and the samples are written: try a few pages "
                                     "with --pages and --samples before a whole book. Page "
                                     "kinds: 1-bit (edges, streaks, dust), one 8-bit image on "
@@ -2017,6 +2022,16 @@ def _scan_clean(args, clean) -> int:
     if s["not_rewritten"]:
         print(f"  only specks, image left as stored (rewriting would enlarge it): "
               f"{len(s['not_rewritten'])} pages")
+    if s["more_crooked"]:
+        print("  more crooked after the turn than before, as the written page shows: "
+              + ", ".join(f"p. {r['page']} ({abs(r['before']):.2f} -> {abs(r['after']):.2f} "
+                          "degrees)" for r in s["more_crooked"][:20])
+              + (" ..." if len(s["more_crooked"]) > 20 else "")
+              + "; look at these pages before using the file")
+    if s["still_crooked"]:
+        print(f"  still over {opts.min_turn:g} degrees off as shown: "
+              f"p. {_pages([r['page'] for r in s['still_crooked']][:20])}"
+              + (" ..." if len(s["still_crooked"]) > 20 else ""))
     if s["marks_off_page"]:
         print("  marks of the text layer at the page edge that the turn moved off the page: "
               f"p. {_pages([r['page'] for r in s['marks_off_page']])}")
@@ -2044,7 +2059,7 @@ def _scan_clean(args, clean) -> int:
               f"lines away from the edge (p. {_pages(sorted({m['page'] for m in lines})[:20])})")
     if wiped:
         print(f"  dark marks wiped inside an edge shadow: p. {_pages([w['page'] for w in wiped][:20])}")
-    if clean.exit_code(report):
+    if any(s[k] for k in clean.PRINT):
         print("  look at these before using the file: a rule may have taken print for an "
               "edge (junk the old OCR read from a dark edge is listed too)"
               + ("; the removed pieces are pictured in the samples folder"
