@@ -62,6 +62,9 @@
     gpdf-cli toc-bookmarks IN --spec FILE [-o OUT] [--report FILE]
                                                     # bookmarks from a printed contents,
                                                     # each checked against its page
+    gpdf-cli toc-bookmarks IN --from-headings EXPORT [--write-spec FILE]
+                                                    # no printed contents: a draft spec
+                                                    # from a math-export folder's headings
     gpdf-cli split-chapters IN --spec FILE|--from-bookmarks [--level N] [--write-spec FILE]
                         [-o OUTDIR]                 # one PDF per page range (name.pdf|25-66)
                                                     # or per bookmark, with its bookmarks;
@@ -763,8 +766,17 @@ def build_parser() -> argparse.ArgumentParser:
                                     "(exit code 2); an entry that cannot be placed stops the "
                                     "write (exit code 1).")
     tb.add_argument("input", metavar="IN", type=Path, help="the PDF")
-    tb.add_argument("--spec", metavar="FILE", type=Path, required=True,
-                    help="the bookmark spec (UTF-8 text)")
+    src = tb.add_mutually_exclusive_group(required=True)
+    src.add_argument("--spec", metavar="FILE", type=Path,
+                     help="the bookmark spec (UTF-8 text)")
+    src.add_argument("--from-headings", metavar="EXPORT", type=Path,
+                     help="for a file without a printed contents: write a draft spec from "
+                          "the headings of a math-export folder (levels from section "
+                          "numbers and type sizes) and stop. A draft: it lists every "
+                          "sub-heading and gets about four levels in ten wrong; edit it, "
+                          "then pass it as --spec")
+    tb.add_argument("--write-spec", metavar="FILE", type=Path,
+                    help="with --from-headings: where the draft spec goes (default: printed)")
     tb.add_argument("-o", "--out", metavar="OUT", type=Path,
                     help="the new PDF (never the source); without it, check only")
     tb.add_argument("--report", metavar="FILE", type=Path,
@@ -1157,6 +1169,10 @@ def _fix_sideways(args, finish) -> int:
 
 
 def _toc_bookmarks(args, finish) -> int:
+    if args.from_headings:
+        return _heading_spec(args, finish)
+    if args.write_spec:
+        raise finish.FinishError("--write-spec goes with --from-headings")
     res = finish.toc_bookmarks(args.input, args.spec, args.out, args.min_match,
                                force=args.force)
     for e in res["unplaced"]:
@@ -1181,6 +1197,29 @@ def _toc_bookmarks(args, finish) -> int:
     if res["unplaced"]:
         return EXIT_ERROR
     return EXIT_UNREVIEWED if res["weak"] else EXIT_OK
+
+
+def _heading_spec(args, finish) -> int:
+    from gpdf.pipeline import headings
+
+    if args.out or args.report:
+        raise finish.FinishError("--from-headings only writes a draft spec: edit it, then "
+                                 "run toc-bookmarks --spec with -o")
+    if args.write_spec and args.write_spec.exists() and not args.force:
+        raise finish.FinishError(f"{args.write_spec} already exists (pass --force to "
+                                 "replace it)")
+    res = headings.heading_spec(args.input, args.from_headings, args.write_spec)
+    if not args.write_spec:
+        print(res["text"], end="")
+    levels = ", ".join(f"{n} at level {lvl}" for lvl, n in sorted(res["levels"].items()))
+    print(f"{len(res['entries'])} headings ({levels})"
+          + (f": draft spec written to {args.write_spec}" if args.write_spec else ""))
+    if res["pages_beyond_the_pdf"]:
+        print(f"note: the export has pages the PDF does not ({_pages(res['pages_beyond_the_pdf'][:5])}): "
+              "is this the PDF the export was made from?")
+    print("a draft: delete the headings you do not want as bookmarks, correct the levels, "
+          "then run toc-bookmarks --spec on it (it checks every entry against its page)")
+    return EXIT_OK
 
 
 def _split_chapters(args, finish) -> int:

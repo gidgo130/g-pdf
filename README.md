@@ -272,6 +272,12 @@ gpdf-cli split-chapters final.pdf --spec chapters.txt -o chapters
   line `#offset FROM-TO:N`. Every entry is checked against its page. A weak
   match is reported with the best page nearby, never moved (exit code 2). An
   entry that can't be placed stops the write. Without `-o` it only checks.
+  For a file without a printed contents, `--from-headings EXPORT --write-spec
+  draft.txt` writes a draft spec from the headings of a math-export folder,
+  with levels from section numbers and type sizes. It is a draft: on sixteen
+  test books it found 83 % of the existing bookmarks on the right page and the
+  right level for 60 % of those, and it lists every sub-heading. Delete the
+  lines you don't want, correct the levels, then pass it as `--spec`.
 - **`set-metadata`** sets the document information (title, author, subject,
   keywords, creator, producer). `--clear-dates` removes the creation and
   modification dates. The pages are not touched.
