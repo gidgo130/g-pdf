@@ -901,8 +901,10 @@ def build_parser() -> argparse.ArgumentParser:
                                     "removed and text the engine left out restored from the "
                                     "PDF's text layer (when Tesseract also reads it on the "
                                     "page). The book file (JSON) gives the front-matter fields "
-                                    "and the book's rules. Writes into an empty folder; every "
-                                    "change is listed in the report.")
+                                    "and the book's rules (among them margin_labels, "
+                                    "line_numbers and drop_caps, for thumb tabs, a numbered "
+                                    "manuscript and chapter openers). Writes into an empty "
+                                    "folder; every change is listed in the report.")
     ma.add_argument("export", metavar="EXPORT", type=Path, help="the math-export folder")
     ma.add_argument("--pdf", required=True, type=Path, metavar="FILE",
                     help="the final PDF the export was made from (bookmarks, text layer)")

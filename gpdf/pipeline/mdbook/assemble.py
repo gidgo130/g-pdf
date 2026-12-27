@@ -20,6 +20,15 @@ book file (JSON: title, authors, ... and the rules below), and writes:
   characters too (for books in other scripts);
 - running heads the engine kept (the book's running_heads pattern) removed when they are a
   page's first or last line;
+- with margin_labels (a list), the thumb-tab labels a book prints down the margin of every
+  page removed: all of a page's lines that are exactly one label, when the page holds five
+  or more of them (or every label, for a shorter list), counting the ones the engine
+  dropped as repeated banners, which are not put back either;
+- with line_numbers, the margin line numbers of a numbered manuscript removed: lines of
+  nothing but the page's margin numbers, and a margin number read as the first word of the
+  line it stands beside (both checked against the PDF's text layer);
+- with drop_caps, the large first letter of a chapter opener put back where the engine left
+  it out (the text layer has it as a separate large letter beside the line that follows);
 - running heads/feet the engine dropped that carry content (keep_dropped, e.g. 'Example 70'
   page feet) put back at the end of their page; table and figure labels it dropped put back;
 - lines that are the engine's remarks about the image ("The image is too blurry ...") removed;
@@ -67,7 +76,11 @@ FRONT_FIELDS = ("title", "authors", "edition", "year", "publisher", "language", 
 RULES = {"chapter_level": int, "chapter_regex": str, "running_heads": str, "keep_dropped": str,
          "no_printed_pages": bool, "layer_clean": bool, "layer_trusted": bool,
          "layer_from_ocr": bool, "drop_cjk_cyrillic": bool, "pdf_link": str, "ocr_lang": str,
-         "notes": str, "fixes": dict}
+         "notes": str, "fixes": dict, "margin_labels": list, "line_numbers": bool,
+         "drop_caps": bool}
+MARGIN_MIN = 5              # margin labels on one page before they are taken for tabs
+DROP_CAP = 2.0              # a drop cap is this many times the page's usual type size
+LINE_NUMBERS = 5            # margin numbers in a column before they count as line numbers
 FIXES = {"blank_pages": "pages", "no_restore": "pages", "drop": ("start",),
          "keep": ("start",), "replace": ("old", "new")}
 
@@ -100,6 +113,9 @@ def check_book(book) -> dict:
         if not isinstance(value, RULES[key]) or (RULES[key] is int and isinstance(value, bool)):
             raise MdBookError(f"'{key}' in the book file must be {RULES[key].__name__}")
     check_fixes(book.get("fixes", {}))
+    labels = book.get("margin_labels", [])
+    if not all(isinstance(x, str) and x.strip() for x in labels):
+        raise MdBookError("'margin_labels' in the book file must be a list of labels")
     for key in ("chapter_regex", "running_heads", "keep_dropped"):
         if key in book:
             try:
@@ -326,6 +342,154 @@ def strip_running_heads(book, pages):
                     rest = body[i][m.end() + h.end():].strip()
                     pg.setdefault("heads", []).append(h.group(0))
                     body[i] = "[Figure: " + (rest if rest.strip(" ]") else "no caption]")
+
+
+def _label(line):
+    """The text of a line that may be a margin label: alone, as a heading below the first
+    level, quoted, or as a one-cell table row."""
+    s = line.strip()
+    m = re.match(r"^(?:#{2,6} |> )(.*)$", s) or re.match(r"^\| (.*) \|$", s)
+    return " ".join((m.group(1) if m else s).split())
+
+
+def strip_margin_labels(book, pages):
+    labels = {" ".join(x.split()) for x in book.get("margin_labels", [])}
+    if not labels:
+        return
+    need = min(MARGIN_MIN, len(labels))
+    for pg in pages.values():
+        body = pg["body"]
+        hits = [i for i, ln in enumerate(body) if _label(ln) in labels]
+        dropped = sum(fl.get("type") == "dropped" and fl.get("what") == "banner"
+                      and " ".join(fl.get("text", "").split()) in labels for fl in pg["flags"])
+        if not hits or len(hits) + dropped < need:   # with those the engine itself dropped
+            continue
+        drop = set(hits)
+        for i, ln in enumerate(body):            # the rule line of a one-cell table of labels
+            if ln.strip() == "|---|" and (i - 1 in drop or i + 1 in drop):
+                drop.add(i)
+        pg["margin_labels"] = [body[i].strip() for i in hits]
+        kept = []
+        for i, ln in enumerate(body):
+            if i in drop or (not ln.strip() and kept and not kept[-1].strip()):
+                continue                         # the label, or the blank line it leaves doubled
+            kept.append(ln)
+        pg["body"] = kept
+
+
+def margin_numbers(page, column=None) -> tuple[dict, float | None]:
+    """({number: first word of the line beside it}, the column's right edge) for a column
+    of line numbers in the page margin: LINE_NUMBERS or more whole numbers at one x,
+    rising by one down the page, with nearly all of the page's other words on one side of
+    them. With ``column`` (the right edge the book's other pages gave), a shorter rising
+    run at that x counts too: a page that is mostly a table has few numbered lines."""
+    words = page.get_text("words")
+    digits = [w for w in words if w[4].isdigit()]
+    best = []
+    for w in digits:
+        if column is not None and abs(w[2] - column) > 3:
+            continue
+        col = sorted((v for v in digits if abs(v[2] - w[2]) <= 3), key=lambda v: v[1])
+        run = [col[0]] if col else []
+        for v in col[1:]:
+            if int(v[4]) == int(run[-1][4]) + 1:
+                run.append(v)
+            elif len(run) < LINE_NUMBERS:
+                run = [v]
+        if len(run) > len(best):
+            best = run
+    if len(best) < (1 if column is not None else LINE_NUMBERS):
+        return {}, None
+    x0, x1 = min(v[0] for v in best), max(v[2] for v in best)
+    ids = {id(v) for v in best}
+    others = [v for v in words if id(v) not in ids]
+    right = sum(v[0] >= x1 - 1 for v in others)
+    left = sum(v[2] <= x0 + 1 for v in others)
+    if max(right, left) < 0.95 * len(others):
+        return {}, None
+    out = {}
+    for v in best:
+        mid, half = (v[1] + v[3]) / 2, (v[3] - v[1]) / 2
+        beside = sorted((o for o in others if abs((o[1] + o[3]) / 2 - mid) <= half),
+                        key=lambda o: o[0])
+        out[int(v[4])] = beside[0][4] if beside else ""
+    return out, x1
+
+
+def strip_line_numbers(book, pages, doc):
+    if not book.get("line_numbers"):
+        return
+    found = {fp: margin_numbers(doc[fp - 1]) for fp in pages if fp <= doc.page_count}
+    edges = sorted(x for _, x in found.values() if x is not None)
+    if not edges:
+        return
+    column = edges[len(edges) // 2]              # the book's line-number column
+    last = 0
+    for fp in sorted(found):
+        nums = found[fp][0]
+        if not nums:                             # a page with few numbered lines: the same
+            nums = margin_numbers(doc[fp - 1], column)[0]      # column, numbering going on
+            if nums and min(nums) <= last:
+                nums = {}
+        if not nums:
+            continue
+        last = max(nums)
+        pg = pages[fp]
+        body, removed = pg["body"], []
+        for i, ln in enumerate(body):
+            toks = ln.split()
+            if toks and all(x.isdigit() and int(x) in nums for x in toks):
+                removed.append(ln.strip())       # a line of margin numbers only
+                body[i] = ""
+                continue
+            m = re.match(r"^((?:#+ )?)(\d+) (\S+)", ln)
+            if m and int(m.group(2)) in nums and nums[int(m.group(2))] == m.group(3):
+                removed.append(m.group(2))       # the number read as the line's first word
+                body[i] = m.group(1) + ln[m.end(2) + 1:]
+        if removed:
+            pg["line_numbers"] = removed
+
+
+def drop_caps(page) -> list:
+    """[(letter, words that follow it)]: a single capital at least DROP_CAP times the
+    page's usual type size, with the line of text that starts at its right, near its top."""
+    spans = [s for b in page.get_text("dict")["blocks"] if b["type"] == 0
+             for ln in b["lines"] for s in ln["spans"] if s["text"].strip()]
+    if not spans:
+        return []
+    sizes = sorted((s["size"], len(s["text"])) for s in spans)
+    half, acc, usual = sum(n for _, n in sizes) / 2, 0, sizes[-1][0]
+    for size, n in sizes:                        # the median size, by characters
+        acc += n
+        if acc >= half:
+            usual = size
+            break
+    out = []
+    for cap in spans:
+        letter = cap["text"].strip()
+        if len(letter) != 1 or not letter.isupper() or cap["size"] < DROP_CAP * usual:
+            continue
+        x0, y0, x1, y1 = cap["bbox"]
+        beside = [s for s in spans if s is not cap and abs(s["bbox"][0] - x1) <= 0.3 * cap["size"]
+                  and y0 - 2 <= s["bbox"][1] <= y0 + 0.5 * (y1 - y0)]
+        if beside:
+            first = min(beside, key=lambda s: s["bbox"][1])
+            out.append((letter, " ".join(first["text"].split())))
+    return out
+
+
+def restore_drop_caps(book, pages, doc):
+    if not book.get("drop_caps"):
+        return
+    for fp, pg in pages.items():
+        if fp > doc.page_count:
+            continue
+        for letter, rest in drop_caps(doc[fp - 1]):
+            start = " ".join(rest.split()[:3])
+            at = [i for i, ln in enumerate(pg["body"]) if start and ln.startswith(start)]
+            if len(at) == 1:                     # the engine left the capital out
+                pg["body"][at[0]] = letter + pg["body"][at[0]]
+                pg.setdefault("drop_caps", []).append(letter + start)
 
 
 SPANS = re.compile(r"\[\{'type': '[a-z_]+', 'content': .*?\}\]")
@@ -629,11 +793,15 @@ def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False,
         for pg in pages.values():
             pg["printed"], pg["inferred"] = "", None
     remove_inventions(book, pages, doc)
+    strip_line_numbers(book, pages, doc)
+    strip_margin_labels(book, pages)
+    restore_drop_caps(book, pages, doc)
     strip_running_heads(book, pages)
     keep_dropped(book, pages)
     keep_labels(pages)
     ocr_pages = ocr_layer_pages(book, doc)
     vocab = vocab_of(text_md.read_text(encoding="utf-8"))
+    tabs = {" ".join(x.split()) for x in book.get("margin_labels", [])}
     for fp, pg in pages.items():
         if pg.get("blank"):
             pg["extras"], pg["n_banner"], pg["recall"] = [], 0, 1.0
@@ -646,6 +814,9 @@ def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False,
                                        book.get("layer_trusted", False))
         if hidden:
             pg["hidden"] = hidden
+        if tabs:                             # tabs the engine dropped as banners stay out
+            pg["margin_labels"] = pg.get("margin_labels", []) + [b for b in ban if b in tabs]
+            ban = [b for b in ban if b not in tabs]
         why = book.get("fixes", {}).get("no_restore", {}).get(str(fp))
         if blocks and why:                   # figure-box text: the figure marker stands for it
             pg["not_restored"], blocks = {"why": why, "text": blocks}, []
@@ -714,12 +885,16 @@ def assemble(export, pdf, book, out_dir, name=None, seen=None, force=False,
             "labels_kept": by_page("labels"),
             "dropped_kept": by_page("kept"),
             "heading_joins": by_page("joins"),
+            "margin_labels_removed": {fp: len(v) for fp, v in by_page("margin_labels").items()},
+            "line_numbers_removed": {fp: len(v) for fp, v in by_page("line_numbers").items()},
+            "drop_caps_restored": by_page("drop_caps"),
             "inventions_kept_in_layer": by_page("kept_layer"),
             "layer_text_unconfirmed": by_page("hidden"),
             "layer_text_not_restored": by_page("not_restored"),
             "figures_unlinked": by_page("figure_files"),
-            "banner_unrestored": {fp: bad for fp in sorted(pages) if (bad := banner_check(
-                whole.split(f"<!-- page {fp} ")[1].split("<!-- page ")[0], pages[fp]["flags"]))}}
+            "banner_unrestored": {fp: bad for fp in sorted(pages) if (bad := [
+                b for b in banner_check(whole.split(f"<!-- page {fp} ")[1].split("<!-- page ")[0],
+                                        pages[fp]["flags"]) if " ".join(b.split()) not in tabs])}}
 
 
 def summary(r) -> str:
@@ -734,6 +909,14 @@ def summary(r) -> str:
     lines.append(f"  removed: inventions on {len(r['inventions_removed'])} pages, "
                  f"{r['running_heads_removed']} running heads, "
                  f"{sum(map(len, r['remarks_removed'].values()))} engine remarks")
+    extra = [f"{sum(v.values())} margin labels on {len(v)} pages"
+             for v in (r["margin_labels_removed"],) if v]
+    extra += [f"{sum(v.values())} margin line numbers on {len(v)} pages"
+              for v in (r["line_numbers_removed"],) if v]
+    extra += [f"{sum(map(len, v.values()))} drop caps put back"
+              for v in (r["drop_caps_restored"],) if v]
+    if extra:
+        lines.append("  also: " + "; ".join(extra))
     if r["banner_unrestored"]:
         bad = _short(sorted(r["banner_unrestored"]))
         lines.append(f"  banner text not restored on pages {bad}")

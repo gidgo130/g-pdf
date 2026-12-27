@@ -704,7 +704,12 @@ Other rules: `chapter_regex` (chapters by bookmark title instead of level),
 `keep_dropped` (dropped running feet that are content, such as `^Example \d+$`),
 `no_printed_pages`, `layer_trusted` (no Tesseract confirmation), `layer_clean`,
 `layer_from_ocr` (the whole text layer came from a scanner's OCR), `drop_cjk_cyrillic`,
-`pdf_link` and `ocr_lang`. Hand fixes, each with its reason: `blank_pages`, `drop`,
+`pdf_link` and `ocr_lang`. Three rules for what a book prints in its margins:
+`margin_labels` (a list of the thumb-tab labels printed down every page: on a page
+that holds five or more of them, all go), `line_numbers` (the margin line numbers
+of a numbered manuscript, checked against the PDF's text layer) and `drop_caps`
+(the large first letter of a chapter opener, put back where the engine left it
+out). Hand fixes, each with its reason: `blank_pages`, `drop`,
 `keep`, `replace` (page `"*"` for every page) and `no_restore`. The output folder must
 be empty; `--force` replaces only the files the run writes and lists any others.
 Every change is in the report. Exit code 2 means pages the PDF has are missing from
