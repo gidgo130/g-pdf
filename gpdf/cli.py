@@ -7,6 +7,9 @@
     gpdf-cli split book.pdf -o OUTDIR --sheet-only [--decisions FILE]
                                                     # rewrite only the review sheet
     gpdf-cli ocr book.pdf -o OUTDIR --lang spa      # invisible text over the scans
+    gpdf-cli ocr book.pdf -o OUTDIR --lang eng --replace-if-better --reference EXPORT
+                                                    # redo the OCR layer only on the pages
+                                                    # where the new text is better
     gpdf-cli survey ROOT [ROOT ...] --catalogue DIR [--derived DIR]
                                                     # read-only catalogue + suggestions
     gpdf-cli survey --sheet-only --catalogue DIR    # rewrite only its review sheet
@@ -59,6 +62,9 @@
     gpdf-cli toc-bookmarks IN --spec FILE [-o OUT] [--report FILE]
                                                     # bookmarks from a printed contents,
                                                     # each checked against its page
+    gpdf-cli toc-bookmarks IN --from-headings EXPORT [--write-spec FILE]
+                                                    # no printed contents: a draft spec
+                                                    # from a math-export folder's headings
     gpdf-cli split-chapters IN --spec FILE|--from-bookmarks [--level N] [--write-spec FILE]
                         [-o OUTDIR]                 # one PDF per page range (name.pdf|25-66)
                                                     # or per bookmark, with its bookmarks;
@@ -66,6 +72,12 @@
     gpdf-cli fix-sideways IN -o OUT --pages RANGE --lang L [--turn 90|180|270] [--tesseract PATH]
                                                     # turn sideways scans upright where
                                                     # Tesseract reads them better; new OCR
+    gpdf-cli scan-clean IN [-o OUT] [--pages RANGE] [--edge-lines] [--no-deskew]
+                        [--binding SIDE] [--holes 3ring|F,F,F] [--profile FILE]
+                        [--samples DIR [--sample-pages RANGE]] [--report FILE]
+                                                    # dark edges, punch holes, grey paper and
+                                                    # skew of a scan, nothing resampled; pages,
+                                                    # bookmarks and text kept and checked
     gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S]
                         [--wait-engines MIN] -- CMD ...
                                                     # run a long step, stop it when its log
@@ -78,15 +90,25 @@
                                                     # text restored from the text layer
     gpdf-cli md-check-formulas BOOK.md --pdf FINAL.pdf [--ocr-lang L] [--report FILE]
                                                     # numbers in the formulas not on the page
+    gpdf-cli md-index MD_DIR [--books DIR] [--extra FILE] [--intro FILE] [--title T] [--check]
+                                                    # index.md + manifest.json of the books
+                                                    # md-assemble wrote; every link checked
+    gpdf-cli library-copy SPEC --to DIR [--replace] [--record FILE] [--dry-run]
+                                                    # file PDFs under their library names
+                                                    # (source|name lines), each copy checked
 
 Exit codes: 0 ok; 2 finished, but flagged pages were left whole because they were not
 reviewed (or spreads could not be split), OCR failed on some pages, the survey could
 not read a file or run a trial page, apply or export refused a file, structure could
 not read a working file (not found, or changed since the export), handoff skipped an
 entry, toc-bookmarks placed an entry only weakly, fix-sideways found no page to turn,
-md-assemble found pages the export lacks or other Markdown files in its folder, or
-md-check-formulas found numbers not on their page; 1 error (for backup, also a copy
-that does not match its source; for toc-bookmarks, an entry it could not place).
+scan-clean removed something that may be print (words that lost ink, glyph-sized pieces)
+or left a page more crooked than it was,
+md-assemble found pages the export lacks or other Markdown files in its folder,
+md-check-formulas found numbers not on their page, md-index found a link that leads
+nowhere, or library-copy left a file out (its source is missing, or a different file has
+its name); 1 error (for backup and library-copy, also a copy that does not match its
+source; for toc-bookmarks, an entry it could not place).
 
 With GPDF_BACKUP_DIR set, the commands that read your decisions (split --decisions or
 --sheet-only, survey, apply, export, structure, handoff) first back up private/book-prep
@@ -150,7 +172,15 @@ def build_parser() -> argparse.ArgumentParser:
                        description="Write OUTDIR/<name>_ocr.pdf: every page with a scan image "
                                    "and no text gets an invisible Tesseract text layer over "
                                    "the untouched image. Pages that already have text are "
-                                   "left as they are.")
+                                   "left as they are. With --replace-if-better and "
+                                   "--reference, a page that has an OCR layer is read again "
+                                   "and takes the new text only if an independent reading "
+                                   "of the page says it is better: its word agreement with "
+                                   "the reference is not lower, it has at least 97 % as "
+                                   "many words, its share of suspect words is not higher, "
+                                   "and it is strictly better on the first or the last. "
+                                   "Every other page keeps its text; printed (visible) text "
+                                   "is never touched.")
     o.add_argument("input", metavar="IN", type=Path, help="the scanned PDF")
     o.add_argument("-o", "--outdir", metavar="OUTDIR", type=Path, required=True,
                    help="folder for the output files (created if missing)")
@@ -160,6 +190,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Tesseract processes in parallel (default: CPU count - 1)")
     o.add_argument("--pages", metavar="RANGE",
                    help="only these pages (1-based), e.g. 40-59 or 1,3,7-")
+    o.add_argument("--replace-if-better", action="store_true",
+                   help="also read the pages that have an OCR layer, and replace it where "
+                        "the new text is better (needs --reference)")
+    o.add_argument("--reference", metavar="DIR", type=Path,
+                   help="an independent reading of the pages to judge by: a math-export "
+                        "folder (pages/pNNN.md) or a folder of pNNN.md / pNNN.txt files, "
+                        "p001 = file page 1; a page without one keeps its text")
     o.add_argument("--force", action="store_true", help="replace existing output files")
     o.add_argument("--report", metavar="FILE", type=Path,
                    help="where to write the JSON report (default: "
@@ -738,8 +775,18 @@ def build_parser() -> argparse.ArgumentParser:
                                     "(exit code 2); an entry that cannot be placed stops the "
                                     "write (exit code 1).")
     tb.add_argument("input", metavar="IN", type=Path, help="the PDF")
-    tb.add_argument("--spec", metavar="FILE", type=Path, required=True,
-                    help="the bookmark spec (UTF-8 text)")
+    src = tb.add_mutually_exclusive_group(required=True)
+    src.add_argument("--spec", metavar="FILE", type=Path,
+                     help="the bookmark spec (UTF-8 text)")
+    src.add_argument("--from-headings", metavar="EXPORT", type=Path,
+                     help="for a file without a printed contents: write a draft spec from "
+                          "the headings of a math-export folder (levels from section "
+                          "numbers and type sizes) and stop. A draft: it lists every "
+                          "sub-heading, misses about one bookmark-worthy heading in six "
+                          "and gets about four levels in ten wrong; edit it, then pass it "
+                          "as --spec")
+    tb.add_argument("--write-spec", metavar="FILE", type=Path,
+                    help="with --from-headings: where the draft spec goes (default: printed)")
     tb.add_argument("-o", "--out", metavar="OUT", type=Path,
                     help="the new PDF (never the source); without it, check only")
     tb.add_argument("--report", metavar="FILE", type=Path,
@@ -802,6 +849,77 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the tesseract executable (default: $GPDF_TESSERACT, PATH, then "
                          r"C:\Program Files\Tesseract-OCR)")
     fs.add_argument("--force", action="store_true", help="replace an existing OUT")
+    cl = sub.add_parser("scan-clean", help="clean a scanned book: dark edges, holes, paper, skew",
+                        description="Write OUT: IN with the dark scan edges removed, the paper "
+                                    "of layered scans whitened and skewed pages straightened. "
+                                    "Nothing is resampled: images are edited where they are "
+                                    "stored, and a skewed page is straightened by a turn of "
+                                    "its whole content, so the text layer turns with the "
+                                    "picture. Pages, bookmarks, page labels, metadata and text "
+                                    "are compared with IN, and nothing is written if they "
+                                    "differ. The ink under every word of the text layer is "
+                                    "compared before and after, and every removed piece that "
+                                    "did not touch the page border is listed. Words that "
+                                    "lost ink, removed glyph-sized pieces and removed lines "
+                                    "away from the edge give exit code 2: look at them, a "
+                                    "rule may have taken print for an edge (a printed rule "
+                                    "or ornament in the outer margin, clear of the text, "
+                                    "looks like one). Every cleaned page of the written "
+                                    "file is then rendered and its skew measured as a reader "
+                                    "sees it: a page left more crooked than before its turn "
+                                    "also gives exit code 2, and pages still over --min-turn "
+                                    "are listed. Without -o, only the "
+                                    "report and the samples are written: try a few pages "
+                                    "with --pages and --samples before a whole book. Page "
+                                    "kinds: 1-bit (edges, streaks, dust), one 8-bit image on "
+                                    "white paper (a band along each side: the scan's edge "
+                                    "strip; gutter shadow and punch holes only on request), "
+                                    "background + masked foreground (paper to white). Other "
+                                    "pages, covers and dark pages are left as they are and "
+                                    "listed.")
+    cl.add_argument("input", metavar="IN", type=Path, help="the scanned PDF")
+    cl.add_argument("-o", "--out", metavar="OUT", type=Path,
+                    help="the new PDF (never the source); without it, check only")
+    cl.add_argument("--pages", metavar="RANGE",
+                    help="clean only these pages (1-based, e.g. 9,20-35); the others are "
+                         "copied as they are")
+    cl.add_argument("--edge-lines", action="store_true", default=None,
+                    help="1-bit pages: run the edge rules a second time and remove what is "
+                         "left of an edge line (narrow dashes in one line along a page side, "
+                         "clear of the text)")
+    cl.add_argument("--no-deskew", action="store_true", help="do not straighten pages")
+    cl.add_argument("--min-turn", type=float, metavar="DEG",
+                    help="leave a skew smaller than this (default 0.25; a turned image is "
+                         "drawn slightly softer, so use about 0.4 for 150 dpi colour pages)")
+    cl.add_argument("--dpi", type=int, metavar="N",
+                    help="the scan's resolution (default: measured on each page)")
+    cl.add_argument("--binding", choices=("left", "top", "right", "bottom", "auto"),
+                    help="8-bit pages: the bound side as seen, where the gutter shadow is "
+                         "removed (auto: left on upright pages, top on landscape ones); "
+                         "default: no side, only the scan's own edge strip goes")
+    cl.add_argument("--holes", metavar="PLACES",
+                    help="8-bit pages: remove punch holes at these places along the long "
+                         "sides: 3ring (US letter), or fractions of the side's length such "
+                         "as 0.11,0.5,0.89; default: none")
+    cl.add_argument("--jpeg", metavar="HOW",
+                    help="how a changed JPEG page is stored: same (default: its own "
+                         "quantisation tables, same size), lossless (several times larger) "
+                         "or q<quality>, e.g. q90")
+    cl.add_argument("--profile", type=Path, metavar="FILE",
+                    help="a JSON file with any of these options (dpi, deskew, min_turn, "
+                         "edge_lines, binding, holes, jpeg) and top_marks: a copier's "
+                         'arc-shaped mark near the top edge, {"odd": [from, to], "even": '
+                         "[from, to]} in inches from the left edge, by odd and even page "
+                         "of the file; options on the command line win")
+    cl.add_argument("--samples", type=Path, metavar="DIR",
+                    help="write before | after pictures (pNNNN.png) of the sample pages here")
+    cl.add_argument("--sample-pages", metavar="RANGE",
+                    help="the pages to picture (default: every page with a word that lost "
+                         "ink, the three pages that lost the most ink and a turned page)")
+    cl.add_argument("--report", type=Path, metavar="FILE",
+                    help="the report (JSON, a row per page; default: next to OUT, "
+                         "<name>.scan-clean.json)")
+    cl.add_argument("--force", action="store_true", help="replace an existing OUT")
     ma = sub.add_parser("md-assemble", help="a book as Markdown files from a math-export folder",
                         description="Turn a math-export folder into the book's Markdown: one "
                                     "file per chapter (from the PDF's bookmarks) plus the whole "
@@ -809,8 +927,10 @@ def build_parser() -> argparse.ArgumentParser:
                                     "removed and text the engine left out restored from the "
                                     "PDF's text layer (when Tesseract also reads it on the "
                                     "page). The book file (JSON) gives the front-matter fields "
-                                    "and the book's rules. Writes into an empty folder; every "
-                                    "change is listed in the report.")
+                                    "and the book's rules (among them margin_labels, "
+                                    "line_numbers and drop_caps, for thumb tabs, a numbered "
+                                    "manuscript and chapter openers). Writes into an empty "
+                                    "folder; every change is listed in the report.")
     ma.add_argument("export", metavar="EXPORT", type=Path, help="the math-export folder")
     ma.add_argument("--pdf", required=True, type=Path, metavar="FILE",
                     help="the final PDF the export was made from (bookmarks, text layer)")
@@ -851,7 +971,102 @@ def build_parser() -> argparse.ArgumentParser:
                     help="text layer only: a number the layer lacks is a suspect")
     mn.add_argument("--report", type=Path, metavar="FILE",
                     help="write the suspects (page, numbers) to this JSON file")
+    mi = sub.add_parser("md-index", help="index.md and manifest.json of a folder of books",
+                        description="Write MD_DIR/index.md (a table of the books, then each "
+                                    "book's note and chapter files) and MD_DIR/manifest.json "
+                                    "(the same for programs) from the front matter of the "
+                                    "Markdown files md-assemble wrote: one folder per book, "
+                                    "<slug>/<slug>.md plus NN-<chapter>.md files. Paths are "
+                                    "relative to MD_DIR; no timestamps, so a re-run on "
+                                    "unchanged files writes the same bytes. Every link is "
+                                    "checked; one that leads nowhere is listed (exit code 2).")
+    mi.add_argument("md_dir", metavar="MD_DIR", type=Path, help="the folder of book folders")
+    mi.add_argument("--books", type=Path, metavar="DIR",
+                    help="a folder of book files (<slug>.json, as md-assemble's --book): "
+                         "each book's note is its \"notes\"")
+    mi.add_argument("--extra", type=Path, metavar="FILE",
+                    help="a JSON list of ready entries for books converted some other way "
+                         "(slug and title; optionally authors, edition, year, publisher, "
+                         "language, pages, ocr, pdf, markdown, chapters, source_file, notes), "
+                         "added after the folders' books")
+    mi.add_argument("--intro", type=Path, metavar="FILE",
+                    help="Markdown text to put under the title instead of the standard line")
+    mi.add_argument("--title", default="Index", metavar="TEXT", help="the index's heading")
+    mi.add_argument("--check", action="store_true",
+                    help="write nothing: check the links of the index.md and manifest.json "
+                         "that are there")
+    mi.add_argument("--force", action="store_true",
+                    help="replace an existing index.md and manifest.json")
+    lc = sub.add_parser("library-copy", help="copy files into a library folder under their names",
+                        description="Copy the files of a spec into DIR under their library "
+                                    "names. Spec lines: source|Name in the library.pdf (# "
+                                    "lines are comments; a relative source is relative to the "
+                                    "spec's folder). Each file is copied under a temporary "
+                                    "name and gets its name only when its SHA-256 equals the "
+                                    "source's. A file already there with the same bytes is "
+                                    "left; one with other bytes is not replaced without "
+                                    "--replace (exit code 2). Nothing is deleted.")
+    lc.add_argument("spec", metavar="SPEC", type=Path, help="the list of files (UTF-8 text)")
+    lc.add_argument("--to", dest="dest", metavar="DIR", type=Path, required=True,
+                    help="the library folder (made if missing)")
+    lc.add_argument("--replace", action="store_true",
+                    help="replace a file in DIR that has the name but other bytes")
+    lc.add_argument("--record", type=Path, metavar="FILE",
+                    help="write every file's source, target, size, SHA-256 and status to "
+                         "this JSON file")
+    lc.add_argument("--dry-run", action="store_true", help="say what would happen; copy nothing")
     return p
+
+
+def _md_index_main(args) -> int:
+    from gpdf.pipeline.mdbook import index
+
+    try:
+        if args.check:
+            r = index.check_index(args.md_dir)
+            print(f"checked {args.md_dir}: {r['index_links']} links in index.md, "
+                  f"{r['manifest_paths']} paths in manifest.json")
+        else:
+            intro = args.intro.read_text(encoding="utf-8") if args.intro else None
+            r = index.write_index(args.md_dir, args.books, args.extra, intro, args.title,
+                                  force=args.force)
+            print(f"wrote {r['written'][0]} and {r['written'][1]}: {r['books']} books, "
+                  f"{r['chapters']} chapter files, {r['index_links']} links")
+    except (index.MdIndexError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    missing = sorted(set(r["index_missing"]) | set(r["manifest_missing"]))
+    for target in missing:
+        print(f"  leads nowhere: {target}")
+    if missing:
+        print(f"{len(missing)} links lead nowhere")
+        return EXIT_UNREVIEWED
+    print("every link leads to a file")
+    return EXIT_OK
+
+
+def _library_copy_main(args) -> int:
+    from gpdf.pipeline import filing
+
+    try:
+        r = filing.file_copies(args.spec, args.dest, args.replace, args.record, args.dry_run)
+    except (filing.FilingError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    would = "would " if args.dry_run else ""
+    label = {filing.COPIED: f"{would}copy", filing.SAME: "already there",
+             filing.REPLACED: f"{would}replace", filing.MISSING: "source not found",
+             filing.REFUSED: "NOT replaced: a different file has this name (--replace)"}
+    for row in r["files"]:
+        print(f"  {label[row['status']]}: {Path(row['target']).name}"
+              + (f"  ({row['bytes']:,} bytes)" if "bytes" in row else f"  <- {row['source']}"))
+    c = r["counts"]
+    done = "would be copied" if args.dry_run else "copied"
+    print(f"{r['folder']}: {c[filing.COPIED]} {done}, {c[filing.SAME]} already there, "
+          f"{c[filing.REPLACED]} replaced, {c[filing.REFUSED]} not replaced, "
+          f"{c[filing.MISSING]} not found"
+          + ("" if args.dry_run else "; every copy matches its source"))
+    return filing.exit_code(r)
 
 
 def _math_crosscheck_main(args) -> int:
@@ -966,10 +1181,16 @@ def main(argv: list[str] | None = None) -> int:
         return _math_crosscheck_main(args)
     if args.command in FINISH_COMMANDS:
         return _finish_main(args)
+    if args.command == "scan-clean":
+        return _scan_clean_main(args)
     if args.command == "md-assemble":
         return _md_assemble_main(args)
     if args.command == "md-check-formulas":
         return _md_check_formulas_main(args)
+    if args.command == "md-index":
+        return _md_index_main(args)
+    if args.command == "library-copy":
+        return _library_copy_main(args)
     if args.sheet_only:
         for flag, on in (("--dry-run", args.dry_run), ("--no-sheet", args.no_sheet),
                          ("--report", args.report), ("--accept-flagged", args.accept_flagged)):
@@ -1061,6 +1282,10 @@ def _fix_sideways(args, finish) -> int:
 
 
 def _toc_bookmarks(args, finish) -> int:
+    if args.from_headings:
+        return _heading_spec(args, finish)
+    if args.write_spec:
+        raise finish.FinishError("--write-spec goes with --from-headings")
     res = finish.toc_bookmarks(args.input, args.spec, args.out, args.min_match,
                                force=args.force)
     for e in res["unplaced"]:
@@ -1085,6 +1310,29 @@ def _toc_bookmarks(args, finish) -> int:
     if res["unplaced"]:
         return EXIT_ERROR
     return EXIT_UNREVIEWED if res["weak"] else EXIT_OK
+
+
+def _heading_spec(args, finish) -> int:
+    from gpdf.pipeline import headings
+
+    if args.out or args.report:
+        raise finish.FinishError("--from-headings only writes a draft spec: edit it, then "
+                                 "run toc-bookmarks --spec with -o")
+    if args.write_spec and args.write_spec.exists() and not args.force:
+        raise finish.FinishError(f"{args.write_spec} already exists (pass --force to "
+                                 "replace it)")
+    res = headings.heading_spec(args.input, args.from_headings, args.write_spec)
+    if not args.write_spec:
+        print(res["text"], end="")
+    levels = ", ".join(f"{n} at level {lvl}" for lvl, n in sorted(res["levels"].items()))
+    print(f"{len(res['entries'])} headings ({levels})"
+          + (f": draft spec written to {args.write_spec}" if args.write_spec else ""))
+    if res["pages_beyond_the_pdf"]:
+        print(f"note: the export has pages the PDF does not ({_pages(res['pages_beyond_the_pdf'][:5])}): "
+              "is this the PDF the export was made from?")
+    print("a draft: delete the headings you do not want as bookmarks, correct the levels, "
+          "then run toc-bookmarks --spec on it (it checks every entry against its page)")
+    return EXIT_OK
 
 
 def _split_chapters(args, finish) -> int:
@@ -1116,6 +1364,11 @@ def _split_chapters(args, finish) -> int:
 def _ocr_main(args, parser) -> int:
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be at least 1")
+    if args.replace_if_better and not args.reference:
+        parser.error("--replace-if-better needs --reference DIR: which of two text layers "
+                     "is better cannot be told without an independent reading of the pages")
+    if args.reference and not args.replace_if_better:
+        parser.error("--reference is used with --replace-if-better")
     try:
         from gpdf.pipeline import ocr, tesseract
     except ModuleNotFoundError as e:
@@ -1147,11 +1400,50 @@ def _ocr(args, ocr, tesseract) -> int:
         raise ocr.OcrError(f"{out} already exists (pass --force to replace it)")
     tess = tesseract.prepare(args.lang, args.tesseract)
     args.outdir.mkdir(parents=True, exist_ok=True)
+    if args.replace_if_better:
+        return _reocr(args, src, out, report_path, tess)
     report = ocr.ocr_document(src, out, args.lang, jobs=args.jobs, pages=args.pages,
                               force=args.force, tess=tess, progress=_progress("ocr"))
     report.save(report_path)
     _print_ocr(report, ocr, out, report_path)
     return report.exit_code
+
+
+def _reocr(args, src, out, report_path, tess) -> int:
+    try:
+        from gpdf.pipeline import reocr
+    except ModuleNotFoundError as e:
+        if e.name == "wordfreq":
+            print(f"gpdf-cli: {PREP_HINT}", file=sys.stderr)
+            return EXIT_ERROR
+        raise
+    report = reocr.reocr_document(src, out, args.lang, args.reference, jobs=args.jobs,
+                                  pages=args.pages, force=args.force, tess=tess,
+                                  progress=_progress("ocr"))
+    reocr.save_report(report, report_path)
+    rows = report["pages"]
+
+    def pages(status):
+        return [r["page"] for r in rows if r["status"] == status]
+
+    print(f"wrote {out}: {len(rows)} of {report['pages_total']} pages checked "
+          f"({report['summary']['seconds']:.1f} s); reference {report['reference']}")
+    for status, label in ((reocr.REPLACED, "new text (better than the old layer)"),
+                          (reocr.KEPT, "kept their text (the new reading is not better)"),
+                          (reocr.NO_REFERENCE, "kept their text (no reference page)"),
+                          (reocr.VISIBLE, "have printed text: left as they are"),
+                          ("ocr", "had no text: OCR'd"), ("blank", "blank"),
+                          ("no_image", "no image"), ("failed", "failed")):
+        if pages(status):
+            print(f"  {len(pages(status)):>4} {label}: p. {_pages(pages(status)[:30])}"
+                  + (" ..." if len(pages(status)) > 30 else ""))
+    for r in rows:
+        if r["status"] == reocr.REPLACED:
+            print(f"    p. {r['page']:>4}  agreement {r['f1_old']:.3f} -> {r['f1_new']:.3f}, "
+                  f"suspect words {r['suspect_old']} -> {r['suspect_new']} %, "
+                  f"words {r['words_old']} -> {r['words_new']}")
+    print(f"  report: {report_path}")
+    return EXIT_UNREVIEWED if report["summary"]["failed"] else EXIT_OK
 
 
 def _print_ocr(report, ocr, out, report_path):
@@ -1673,6 +1965,107 @@ def _math_invention_check_main(args) -> int:
     print(invention.report(res["summary"]))
     print(("dry run: no flags written; " if args.dry_run else "") + f"report in {res['report']}")
     return EXIT_OK
+
+
+def _scan_clean_main(args) -> int:
+    try:
+        from gpdf.pipeline.scanclean import clean
+    except ModuleNotFoundError as e:
+        if e.name in ("numpy", "PIL"):
+            print(f"gpdf-cli: {PREP_HINT}", file=sys.stderr)
+            return EXIT_ERROR
+        raise
+    try:
+        return _scan_clean(args, clean)
+    except (clean.OcrError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 - one line for the user, not a traceback
+        print(f"gpdf-cli: unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
+    return EXIT_ERROR
+
+
+def _scan_clean(args, clean) -> int:
+    import json
+
+    given = clean.load_profile(args.profile) if args.profile else {}
+    for name in ("edge_lines", "min_turn", "dpi", "binding", "holes", "jpeg"):
+        if getattr(args, name) is not None:
+            given[name] = getattr(args, name)
+    if args.no_deskew:
+        given["deskew"] = False
+    opts = clean.Options(**given).check()
+    report = clean.clean_document(args.input, args.out, opts, pages=args.pages,
+                                  force=args.force, samples=args.samples,
+                                  sample_pages=args.sample_pages,
+                                  progress=_progress("scan-clean"))
+    path = args.report or (args.out.with_name(f"{args.out.stem}.scan-clean.json")
+                           if args.out else None)
+    if path:
+        path.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n",
+                        encoding="utf-8", newline="\n")
+    s = report["summary"]
+    kinds = ", ".join(f"{n} {k}" for k, n in sorted(s["kinds"].items()))
+    if args.out:
+        print(f"wrote {args.out}: {len(report['pages'])} of {report['pages_total']} pages "
+              f"read ({kinds}); {report['size_before']:,} -> {report['size_after']:,} bytes")
+    else:
+        print(f"checked {args.input}: {len(report['pages'])} of {report['pages_total']} "
+              f"pages read ({kinds}); nothing written (no -o)")
+    print(f"  changed {len(s['changed'])} pages, straightened {len(s['turned'])}; pages, "
+          f"bookmarks, labels, metadata and text as in the source; words sit within "
+          f"{s['word_misfit_pt']:.2f} pt of their turned place")
+    if s["left_as_is"]:
+        print(f"  left as they are: p. {_pages([r['page'] for r in s['left_as_is']][:20])}"
+              + (" ..." if len(s["left_as_is"]) > 20 else "") + " (reasons in the report)")
+    if s["not_turned"]:
+        print(f"  skewed but not turned: p. {_pages([r['page'] for r in s['not_turned']][:20])}")
+    if s["not_rewritten"]:
+        print(f"  only specks, image left as stored (rewriting would enlarge it): "
+              f"{len(s['not_rewritten'])} pages")
+    if s["more_crooked"]:
+        print("  more crooked after the turn than before, as the written page shows: "
+              + ", ".join(f"p. {r['page']} ({abs(r['before']):.2f} -> {abs(r['after']):.2f} "
+                          "degrees)" for r in s["more_crooked"][:20])
+              + (" ..." if len(s["more_crooked"]) > 20 else "")
+              + "; look at these pages before using the file")
+    if s["still_crooked"]:
+        print(f"  still over {opts.min_turn:g} degrees off as shown: "
+              f"p. {_pages([r['page'] for r in s['still_crooked']][:20])}"
+              + (" ..." if len(s["still_crooked"]) > 20 else ""))
+    if s["marks_off_page"]:
+        print("  marks of the text layer at the page edge that the turn moved off the page: "
+              f"p. {_pages([r['page'] for r in s['marks_off_page']])}")
+    if s["edge_residue"]:
+        print(f"  ink still lying along an edge on {len(s['edge_residue'])} pages "
+              f"({sum(r['px'] for r in s['edge_residue']):,} px): "
+              f"p. {_pages([r['page'] for r in s['edge_residue']][:20])}"
+              + (" ..." if len(s["edge_residue"]) > 20 else ""))
+    if report.get("samples"):
+        print(f"  samples: {len(report['samples']['files'])} pictures in "
+              f"{report['samples']['folder']}")
+    if path:
+        print(f"  report: {path}")
+    lost = s["words_lost_ink"]
+    print(f"  {s['words_checked']:,} words of the text layer checked; {len(lost)} lost ink")
+    for w in lost[:30]:
+        print(f"    p. {w['page']:>4}  {w['word']!r}  lost {w['lost']:.0%} of {w['ink_px']} px"
+              f"  at {w['at'][0]:.2f}, {w['at'][1]:.2f} of the page")
+    if len(lost) > 30:
+        print(f"    ... and {len(lost) - 30} more in the report")
+    marks, lines, wiped = s["removed_marks"], s["removed_lines_off_edge"], s["wiped_marks"]
+    if marks or lines:
+        print(f"  removed without touching the page border: {len(marks)} glyph-sized "
+              f"pieces (p. {_pages(sorted({m['page'] for m in marks})[:20])}), {len(lines)} "
+              f"lines away from the edge (p. {_pages(sorted({m['page'] for m in lines})[:20])})")
+    if wiped:
+        print(f"  dark marks wiped inside an edge shadow: p. {_pages([w['page'] for w in wiped][:20])}")
+    if any(s[k] for k in clean.PRINT):
+        print("  look at these before using the file: a rule may have taken print for an "
+              "edge (junk the old OCR read from a dark edge is listed too)"
+              + ("; the removed pieces are pictured in the samples folder"
+                 if report.get("samples", {}).get("pieces") else
+                 "; --samples DIR pictures the removed pieces"))
+    return clean.exit_code(report)
 
 
 def _md_assemble_main(args) -> int:

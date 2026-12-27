@@ -178,6 +178,77 @@ the run to those pages, and `--jobs N` sets how many Tesseract processes run at
 once (the default is one fewer than the number of CPUs). If Tesseract fails on
 a page, that page is left without text and the command exits with code 2.
 
+To redo a poor OCR layer without making any page worse, give an independent
+reading of the pages to judge by:
+
+```powershell
+gpdf-cli ocr book.pdf -o out --lang eng --replace-if-better --reference export
+```
+
+`export` is a math-export folder (`pages\pNNN.md`) or a folder of `pNNN.md` or
+`pNNN.txt` files, where `p001` is file page 1. A page that has an OCR layer is
+read again and takes the new text only if its word agreement with the
+reference is not lower, it has at least 97 % as many words, its share of
+suspect words is not higher, and it is strictly better on the first or the
+last of these. Every other page keeps its text. A page without a reference
+page keeps its text too, and printed (visible) text is never touched. The
+report lists the figures for every page.
+
+## Book prep: cleaning a scan
+
+`gpdf-cli scan-clean` removes the dark edges of a scanned book, whitens the
+paper of layered scans and straightens skewed pages, into a new file:
+
+```powershell
+gpdf-cli scan-clean book.pdf --pages 9,20,35 --samples samples      # try three pages: pictures only
+gpdf-cli scan-clean book.pdf -o clean.pdf --samples samples         # the whole book
+```
+
+Nothing is resampled. Images are edited where they are stored, and a skewed
+page is straightened by turning its whole content, so the text layer turns
+with the picture. Pages, bookmarks, page labels, metadata and text are compared
+with the source, and nothing is written if they differ.
+
+The rules judge shape and place, not meaning, so every run reports what may
+have been print:
+
+- words of the text layer that lost ink under them;
+- every removed piece that did not touch the page border: pieces the size of a
+  letter, and lines away from the page edge (a printed rule or an ornament in
+  the outer margin, clear of the text, looks like a scan edge);
+- ink still lying along an edge, per page.
+
+Any of the first two gives exit code 2. `--samples DIR` writes before and after
+pictures of the pages most worth a look and sheets of the removed pieces. Without
+`-o` only the report and the pictures are written, so try a few pages first.
+
+The turn is worked out from the stored picture, so the result is measured
+separately: every cleaned page of the written file is rendered and its skew
+read as a reader sees it. A page that stands more crooked than before its turn
+is listed (exit code 2), and so is a page still over `--min-turn` that was
+not held back for a stated reason.
+
+What is cleaned depends on how a page is stored:
+
+- **1-bit pages:** dark edges, streaks and dust in the margin. `--edge-lines`
+  runs the rules a second time and removes what is left of an edge line.
+- **One 8-bit image on white paper:** the scan's own dark edge strip. The
+  gutter shadow goes only with `--binding left` (or `top`, `right`, `bottom`,
+  `auto`), punch holes only with `--holes 3ring` or their places along the
+  edge. A changed JPEG is stored again with its own tables, at about the same
+  size; `--jpeg lossless` keeps untouched pixels exactly and is several times
+  larger. Grey paper is not whitened on these pages.
+- **Background under a masked foreground** (Internet Archive scans): the paper
+  goes white through one tone curve. Show-through fades to about half; it is
+  not removed, because faint table rules are as light as show-through.
+
+Covers, dark pages and pages stored any other way are left as they are and
+listed. A page with links is cleaned but not turned. `--min-turn` sets the
+smallest skew that is straightened (default 0.25 degrees; about 0.4 suits
+150 dpi colour pages, which viewers draw slightly softer when turned).
+`--profile FILE` reads the options from a JSON file, including `top_marks` for
+a copier's mark at a fixed place near the top edge.
+
 ## Book prep: finishing a PDF
 
 Five commands finish a searchable PDF. Each writes new files and never changes
@@ -207,6 +278,13 @@ gpdf-cli split-chapters final.pdf --spec chapters.txt -o chapters
   line `#offset FROM-TO:N`. Every entry is checked against its page. A weak
   match is reported with the best page nearby, never moved (exit code 2). An
   entry that can't be placed stops the write. Without `-o` it only checks.
+  For a file without a printed contents, `--from-headings EXPORT --write-spec
+  draft.txt` writes a draft spec from the headings of a math-export folder,
+  with levels from section numbers and type sizes. It is a draft: against the
+  bookmarks of fourteen books (1,352 entries, none made from these headings) it
+  found 82 % on the right page and the right level for 61 % of those, and it
+  lists every sub-heading. Delete the lines you don't want, correct the levels,
+  then pass it as `--spec`.
 - **`set-metadata`** sets the document information (title, author, subject,
   keywords, creator, producer). `--clear-dates` removes the creation and
   modification dates. The pages are not touched.
@@ -639,12 +717,39 @@ Other rules: `chapter_regex` (chapters by bookmark title instead of level),
 `keep_dropped` (dropped running feet that are content, such as `^Example \d+$`),
 `no_printed_pages`, `layer_trusted` (no Tesseract confirmation), `layer_clean`,
 `layer_from_ocr` (the whole text layer came from a scanner's OCR), `drop_cjk_cyrillic`,
-`pdf_link` and `ocr_lang`. Hand fixes, each with its reason: `blank_pages`, `drop`,
+`pdf_link` and `ocr_lang`. Three rules for what a book prints in its margins:
+`margin_labels` (a list of the thumb-tab labels printed down every page: on a page
+that holds five or more of them, all go), `line_numbers` (the margin line numbers
+of a numbered manuscript, checked against the PDF's text layer) and `drop_caps`
+(the large first letter of a chapter opener, put back where the engine left it
+out). Hand fixes, each with its reason: `blank_pages`, `drop`,
 `keep`, `replace` (page `"*"` for every page) and `no_restore`. The output folder must
 be empty; `--force` replaces only the files the run writes and lists any others.
 Every change is in the report. Exit code 2 means pages the PDF has are missing from
 the export, other Markdown files were found in the folder, or (md-check-formulas)
 some numbers were not found on their page.
+
+### An index of the books (md-index) and filing the PDFs (library-copy)
+
+```powershell
+gpdf-cli md-index md --books books [--extra other.json] [--intro intro.md] [--title "My books"]
+gpdf-cli md-index md --check
+gpdf-cli library-copy library.txt --to "D:\Library\Quality" [--record record.json] [--dry-run]
+```
+
+`md-index` writes `md\index.md` (a table of the books, then each book's note and
+chapter files) and `md\manifest.json` (the same for programs) from the front
+matter of the files md-assemble wrote. `--books` is a folder of book files, whose
+`notes` become each book's note; `--extra` adds ready entries for books converted
+some other way. Every link is checked, and one that leads nowhere gives exit
+code 2. `--check` only checks the index and manifest that are there. Existing
+files are replaced only with `--force`.
+
+`library-copy` copies files into a folder under their library names. The spec
+has one `source|Name in the library.pdf` line per file. Each copy gets its name
+only when its SHA-256 equals the source's. A file already there with the same
+bytes is left, and one with other bytes is not replaced without `--replace`.
+Nothing is deleted.
 
 ## Keyboard shortcuts
 

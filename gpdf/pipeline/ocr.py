@@ -6,7 +6,8 @@ text-only PDF (invisible text, no image) is laid over the page. Image streams ar
 re-encoded. Pages that already have text are left as they are: overlaying would
 duplicate every word (re-OCR must rebuild the page from its image instead).
 
-Render resolution is the scan's own (pixels per displayed inch, capped at MAX_DPI);
+Render resolution is the scan's own (pixels per displayed inch of its sharpest page-sized
+image, capped at MAX_DPI);
 scans below UPSAMPLE_BELOW dpi are rendered at their dpi and upsampled 3x (Lanczos),
 which recovers about half of what OCR loses at 96 dpi. Tesseract reads the page as
 displayed (upright); the text is overlaid with /Rotate cleared, turned into the unrotated
@@ -47,6 +48,7 @@ INK_LEVEL = 128            # grey below this is ink
 LOW_CONF = 60              # words below this confidence count as low
 LOWEST = 15                # pages listed in the summary
 ATTEMPTS = 2               # a failed Tesseract run is tried once more
+PAGE_IMAGE = 0.5           # an image this share of the largest one's area is page-sized
 
 
 class OcrError(Exception):
@@ -148,17 +150,21 @@ def parse_pages(spec, count) -> list[int]:
 
 
 def source_dpi(page) -> int | None:
-    """Pixels per displayed inch of the page's largest image (by displayed area)."""
-    best = None
+    """Pixels per displayed inch of the page's scan: the sharpest of the images displayed
+    about as large as the largest one (at least PAGE_IMAGE of its area). A layered scan
+    draws a coarse or blank background under the layer that holds the print, and that
+    layer sets the resolution; a small sharp picture does not."""
+    found = []
     for info in page.get_image_info():
         a, b, c, d = info["transform"][:4]
         w_in, h_in = (a * a + b * b) ** 0.5 / 72, (c * c + d * d) ** 0.5 / 72
         if w_in * h_in <= 0 or not info["width"] or not info["height"]:
             continue
-        dpi = (info["width"] / w_in + info["height"] / h_in) / 2
-        if best is None or w_in * h_in > best[0]:
-            best = (w_in * h_in, dpi)
-    return round(best[1]) if best else None
+        found.append((w_in * h_in, (info["width"] / w_in + info["height"] / h_in) / 2))
+    if not found:
+        return None
+    largest = max(area for area, _ in found)
+    return max(1, round(max(dpi for area, dpi in found if area >= PAGE_IMAGE * largest)))
 
 
 class _Upright:
