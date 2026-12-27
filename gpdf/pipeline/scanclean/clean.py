@@ -66,6 +66,7 @@ MISFIT_PT = 1.0             # a word of the text layer further than this from it
 SAMPLE_DPI = 100
 SAMPLES = 24                # at most this many sample pages when none are named
 LINE_EDGE = 0.03            # a removed line further than this from the page edge is listed
+SPECKS = 1e-4               # removed ink under this share of the page's pixels is specks
 TILES = (12, 9)             # crops per sheet of removed pieces
 HOLES = {"3ring": (1.25 / 11, 5.5 / 11, 9.75 / 11)}      # US letter, holes 4.25 in apart
 BINDINGS = ("left", "top", "right", "bottom", "auto")
@@ -323,6 +324,18 @@ def wrap_turn(doc, page, centre, angle_cw, shift=(0., 0.)) -> None:
                      "[" + " ".join(f"{x} 0 R" for x in [a, *old, b]) + "]")
 
 
+def net_turn(angle, placed, fit, min_turn) -> float:
+    """The turn to give a page whose stored print is skewed by ``angle``, is placed
+    ``placed`` degrees off and can be turned to ``fit`` of its skew without ink leaving the
+    page: ``fit - placed``, unless that leaves the page as crooked as it is (after the turn
+    the print stands ``angle - fit`` off; now it stands ``angle - placed`` off) or is
+    smaller than ``min_turn``."""
+    use = fit - placed
+    if abs(angle - fit) >= abs(angle - placed) or abs(use) < min_turn:
+        return 0.
+    return use
+
+
 def turn_page(doc, page, scan, ink_up, opts, row) -> None:
     """Measure the skew of ``ink_up`` (the stored print, upright, about 120 dpi) and turn
     the page. An image placed at a small angle is already shown turned by it: the page
@@ -348,12 +361,12 @@ def turn_page(doc, page, scan, ink_up, opts, row) -> None:
             row["turn_wanted"] = round(use, 3)
         if sx or sy:
             row["shift_pt"] = [round(sx * k, 2), round(sy * k, 2)]
-        use = fit - scan.placed
-        if abs(use) > 1e-6:
+        use = net_turn(angle, scan.placed, fit, opts.min_turn)
+        if use:
             box = pymupdf.Rect(scan.info["bbox"])
             wrap_turn(doc, page, (box.tl + box.br) / 2, use, (sx * k, sy * k))
         else:
-            use = 0.
+            row["not_turned"] = "the print would leave the page"
     row["turned"] = round(use, 3)
 
 
@@ -368,9 +381,9 @@ def _stream_bytes(doc, page) -> int:
     return n
 
 
-def _put_1bit(doc, xref, ink, white_is_ink=False, what="image") -> None:
+def _put_1bit(doc, xref, ink, white_is_ink=False, what="image", encoded=None) -> None:
     """Write the 1-bit image ``xref`` as CCITT G4 and read it back."""
-    data, parms = g4_bytes(ink if white_is_ink else ~ink)
+    data, parms = encoded or g4_bytes(ink if white_is_ink else ~ink)
     put_image(doc, xref, data, ink.shape[1], ink.shape[0], "/CCITTFaxDecode", parms,
               "/DeviceGray", 1)
     back = pix(doc, xref)[..., 0]
@@ -389,7 +402,14 @@ def _clean_1bit(doc, page, scan, dpi, opts, row):
         out, info = onebit.edge_clean(b, scale, mark)
     row.update(info)
     if not np.array_equal(out, b):
-        _put_1bit(doc, scan.xref, out)
+        encoded = g4_bytes(~out)
+        gone = int(b.sum() - out.sum())
+        if gone < SPECKS * b.size and len(encoded[0]) > len(doc.xref_stream_raw(scan.xref)):
+            # a few specks, and the image is stored more tightly than G4 would store it
+            row["not_rewritten"] = f"only specks ({gone} px), and the page would get larger"
+            out = b
+        else:
+            _put_1bit(doc, scan.xref, out, encoded=encoded)
     if "skipped" not in info:
         row["edge_residue_px"] = onebit.edge_residue(out, scale)
         row["removed_pieces"] = onebit.removed_pieces(b, out, scale)
@@ -678,6 +698,7 @@ def summarise(rows) -> dict:
         "turned": [r["page"] for r in rows if r.get("turned")],
         "not_turned": [{"page": r["page"], "why": r["not_turned"]}
                        for r in rows if r.get("not_turned")],
+        "not_rewritten": [r["page"] for r in rows if r.get("not_rewritten")],
         "words_checked": sum(r.get("words", 0) for r in rows),
         "words_lost_ink": lost,
         "removed_marks": [{"page": r["page"], **p} for r in rows

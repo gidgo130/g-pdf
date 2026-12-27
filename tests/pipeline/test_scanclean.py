@@ -245,6 +245,40 @@ def test_fit_turn_keeps_all_ink_on_the_page():
     assert clean.fit_turn(full, 2.0) == (0.0, 0.0, 0.0)
 
 
+def test_net_turn_never_leaves_a_page_more_crooked():
+    assert clean.net_turn(1.2, 0.0, 1.2, 0.25) == 1.2          # the plain case: the whole skew
+    assert clean.net_turn(0.0, 1.5, 0.0, 0.25) == -1.5         # straight print, placed crooked
+    assert clean.net_turn(1.5, 1.5, 1.5, 0.25) == 0.0          # skew and placing cancel: shown straight
+    # the print can only take a quarter of its 2 degrees: 1.5 would be left where 1.0 stands now
+    assert clean.net_turn(2.0, 1.0, 0.5, 0.25) == 0.0
+    assert clean.net_turn(2.0, 0.0, 1.0, 0.25) == 1.0          # half the turn is still an improvement
+    assert clean.net_turn(0.8, 0.0, 0.2, 0.25) == 0.0          # what is left to turn is too small
+    assert clean.net_turn(2.0, 0.0, 0.0, 0.25) == 0.0
+
+
+def test_specks_do_not_get_a_tightly_stored_page_rewritten(tmp_path, monkeypatch):
+    doc = pymupdf.open()
+    dark, *_ = synth.typeset(synth.ENGLISH)
+    ink = synth.to_black(dark)
+    ink[30:33, 700:703] = True                             # one speck in the top margin
+    page = doc.new_page(width=synth.OCR_W, height=synth.OCR_H)
+    synth.put_image(page, synth.g4(doc, ink))
+    src, out = tmp_path / "s.pdf", tmp_path / "s-clean.pdf"
+    doc.save(src)
+    assert cli.main(["scan-clean", str(src), "-o", str(out)]) == 0
+    with pymupdf.open(out) as b:
+        assert not page_ink(b, 0)[30:33, 700:703].any()    # G4 in, G4 out: the speck goes
+    # the same page stored more tightly than G4 would store it (as JBIG2 does)
+    monkeypatch.setattr(clean, "g4_bytes", lambda white: (b"x" * 10**6, "<</K -1>>"))
+    out2 = tmp_path / "s-kept.pdf"
+    assert cli.main(["scan-clean", str(src), "-o", str(out2)]) == 0
+    report = json.loads(out2.with_name("s-kept.scan-clean.json").read_text("utf-8"))
+    assert "only specks" in report["pages"][0]["not_rewritten"]
+    assert report["summary"]["not_rewritten"] == [1] and report["summary"]["changed"] == []
+    with pymupdf.open(src) as a, pymupdf.open(out2) as b:
+        assert a.xref_stream_raw(a[0].get_images()[0][0]) == b.xref_stream_raw(b[0].get_images()[0][0])
+
+
 def test_cropped_rotated_page_turns_about_its_image(tmp_path):
     dark, *_ = synth.typeset(synth.ENGLISH)
     tilted, _ = synth.rotate(dark, -1.2)

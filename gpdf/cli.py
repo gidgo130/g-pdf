@@ -781,8 +781,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="for a file without a printed contents: write a draft spec from "
                           "the headings of a math-export folder (levels from section "
                           "numbers and type sizes) and stop. A draft: it lists every "
-                          "sub-heading and gets about four levels in ten wrong; edit it, "
-                          "then pass it as --spec")
+                          "sub-heading, misses about one bookmark-worthy heading in six "
+                          "and gets about four levels in ten wrong; edit it, then pass it "
+                          "as --spec")
     tb.add_argument("--write-spec", metavar="FILE", type=Path,
                     help="with --from-headings: where the draft spec goes (default: printed)")
     tb.add_argument("-o", "--out", metavar="OUT", type=Path,
@@ -2013,6 +2014,9 @@ def _scan_clean(args, clean) -> int:
               + (" ..." if len(s["left_as_is"]) > 20 else "") + " (reasons in the report)")
     if s["not_turned"]:
         print(f"  skewed but not turned: p. {_pages([r['page'] for r in s['not_turned']][:20])}")
+    if s["not_rewritten"]:
+        print(f"  only specks, image left as stored (rewriting would enlarge it): "
+              f"{len(s['not_rewritten'])} pages")
     if s["marks_off_page"]:
         print("  marks of the text layer at the page edge that the turn moved off the page: "
               f"p. {_pages([r['page'] for r in s['marks_off_page']])}")

@@ -274,10 +274,11 @@ gpdf-cli split-chapters final.pdf --spec chapters.txt -o chapters
   entry that can't be placed stops the write. Without `-o` it only checks.
   For a file without a printed contents, `--from-headings EXPORT --write-spec
   draft.txt` writes a draft spec from the headings of a math-export folder,
-  with levels from section numbers and type sizes. It is a draft: on sixteen
-  test books it found 83 % of the existing bookmarks on the right page and the
-  right level for 60 % of those, and it lists every sub-heading. Delete the
-  lines you don't want, correct the levels, then pass it as `--spec`.
+  with levels from section numbers and type sizes. It is a draft: against the
+  bookmarks of fourteen books (1,352 entries, none made from these headings) it
+  found 82 % on the right page and the right level for 61 % of those, and it
+  lists every sub-heading. Delete the lines you don't want, correct the levels,
+  then pass it as `--spec`.
 - **`set-metadata`** sets the document information (title, author, subject,
   keywords, creator, producer). `--clear-dates` removes the creation and
   modification dates. The pages are not touched.

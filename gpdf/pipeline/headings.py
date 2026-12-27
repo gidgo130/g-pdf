@@ -8,9 +8,10 @@ page NNN). A level comes from the section number ("2.4.1" is level 3; "Chapter 3
 steps of more than a tenth), then capitals, centring and bold. Captions, headings that
 repeat on four or more pages (running heads) and lines without a word are left out.
 
-It is a draft to edit, not bookmarks: against the existing bookmarks of sixteen test
-books it found 83 % of their entries on the right page, and the right level for 60 % of
-those; it also lists every sub-heading, where bookmarks usually stop higher up. Delete
+It is a draft to edit, not bookmarks: against the bookmarks of fourteen books (1,352
+entries, none of them made from these headings) it found 82 % on the right page, and
+the right level for 61 % of those; it also lists every sub-heading (about two and a
+half lines for each bookmark), where bookmarks usually stop higher up. Delete
 the lines you do not want, correct the levels, then run toc-bookmarks --spec on it,
 which checks every entry against its page.
 """
