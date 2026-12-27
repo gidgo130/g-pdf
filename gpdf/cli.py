@@ -94,6 +94,7 @@
                                                     # index.md + manifest.json of the books
                                                     # md-assemble wrote; every link checked
     gpdf-cli library-copy SPEC --to DIR [--replace] [--record FILE] [--dry-run]
+    gpdf-cli replace-file NEW TARGET... --keep DIR [--sha256 HEX] [--record FILE] [--dry-run]
                                                     # file PDFs under their library names
                                                     # (source|name lines), each copy checked
 
@@ -106,9 +107,10 @@ scan-clean removed something that may be print (words that lost ink, glyph-sized
 or left a page more crooked than it was or well over the smallest turn,
 md-assemble found pages the export lacks or other Markdown files in its folder,
 md-check-formulas found numbers not on their page, md-index found a link that leads
-nowhere, or library-copy left a file out (its source is missing, or a different file has
-its name); 1 error (for backup and library-copy, also a copy that does not match its
-source; for toc-bookmarks, an entry it could not place).
+nowhere, library-copy left a file out (its source is missing, or a different file has
+its name), or replace-file left a target as it was (not found, or another file is already
+kept under its name); 1 error (for backup, library-copy and replace-file, also a copy that
+does not match its source; for toc-bookmarks, an entry it could not place).
 
 With GPDF_BACKUP_DIR set, the commands that read your decisions (split --decisions or
 --sheet-only, survey, apply, export, structure, handoff) first back up private/book-prep
@@ -1016,6 +1018,29 @@ def build_parser() -> argparse.ArgumentParser:
                     help="write every file's source, target, size, SHA-256 and status to "
                          "this JSON file")
     lc.add_argument("--dry-run", action="store_true", help="say what would happen; copy nothing")
+
+    rf = sub.add_parser("replace-file", help="put a checked file in place of others, keeping them",
+                        description="Put NEW in place of each TARGET (files that exist, for "
+                                    "example a cleaned scan in its working folder and in the "
+                                    "library). Each replaced file is first copied into DIR "
+                                    "under its own name and compared; then NEW is copied "
+                                    "over it under a temporary name and gets the name only "
+                                    "when its SHA-256 equals NEW's. A TARGET that already is "
+                                    "NEW is left, so a second run changes nothing. A TARGET "
+                                    "that is not found, or whose name DIR already keeps with "
+                                    "other bytes, is left as it is (exit code 2). Nothing is "
+                                    "deleted.")
+    rf.add_argument("new", metavar="NEW", type=Path, help="the new file")
+    rf.add_argument("targets", metavar="TARGET", type=Path, nargs="+",
+                    help="a file to replace with NEW")
+    rf.add_argument("--keep", metavar="DIR", type=Path, required=True,
+                    help="folder for the replaced files (made if missing)")
+    rf.add_argument("--sha256", metavar="HEX",
+                    help="refuse unless NEW has this SHA-256 (the file that was checked)")
+    rf.add_argument("--record", type=Path, metavar="FILE",
+                    help="write NEW's size and SHA-256 and, per target, the replaced file's "
+                         "size, SHA-256 and kept copy to this JSON file")
+    rf.add_argument("--dry-run", action="store_true", help="say what would happen; copy nothing")
     return p
 
 
@@ -1067,6 +1092,35 @@ def _library_copy_main(args) -> int:
           f"{c[filing.REPLACED]} replaced, {c[filing.REFUSED]} not replaced, "
           f"{c[filing.MISSING]} not found"
           + ("" if args.dry_run else "; every copy matches its source"))
+    return filing.exit_code(r)
+
+
+def _replace_file_main(args) -> int:
+    from gpdf.pipeline import filing
+
+    try:
+        r = filing.replace_files(args.new, args.targets, args.keep, args.sha256, args.record,
+                                 args.dry_run)
+    except (filing.FilingError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    would = "would be " if args.dry_run else ""
+    for row in r["files"]:
+        if row["status"] == filing.REPLACED:
+            print(f"  {would}replaced: {row['target']}  (the old file, {row['old_bytes']:,} "
+                  f"bytes, {would}kept as {row['kept']})")
+        elif row["status"] == filing.SAME:
+            print(f"  already the new file: {row['target']}")
+        elif row["status"] == filing.REFUSED:
+            print(f"  NOT replaced: {row['target']}  ({row['kept']} is a different file)")
+        else:
+            print(f"  not found: {row['target']}")
+    c = r["counts"]
+    print(f"{args.new} ({r['bytes']:,} bytes, SHA-256 {r['sha256'][:12]}...): "
+          f"{c[filing.REPLACED]} {would}replaced, {c[filing.SAME]} already the new file, "
+          f"{c[filing.REFUSED]} not replaced, {c[filing.MISSING]} not found"
+          + ("" if args.dry_run or not c[filing.REPLACED] else
+             "; every copy matches its source"))
     return filing.exit_code(r)
 
 
@@ -1192,6 +1246,8 @@ def main(argv: list[str] | None = None) -> int:
         return _md_index_main(args)
     if args.command == "library-copy":
         return _library_copy_main(args)
+    if args.command == "replace-file":
+        return _replace_file_main(args)
     if args.sheet_only:
         for flag, on in (("--dry-run", args.dry_run), ("--no-sheet", args.no_sheet),
                          ("--report", args.report), ("--accept-flagged", args.accept_flagged)):
