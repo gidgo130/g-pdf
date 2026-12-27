@@ -349,6 +349,7 @@ def test_every_cleaned_page_is_measured_as_shown(tmp_path, capsys):
     assert cli.main(["scan-clean", str(src), "-o", str(out), "--force", "--no-deskew"]) == 0
     report = json.loads(out.with_name("a-clean.scan-clean.json").read_text("utf-8"))
     assert report["summary"]["more_crooked"] == [] and report["summary"]["still_crooked"] == []
+    assert report["summary"]["left_crooked"] == []
     assert "shown_skew" not in report["pages"][0]                    # nothing was turned
 
 
@@ -368,12 +369,34 @@ def test_a_turn_that_leaves_a_page_more_crooked_is_listed(tmp_path, monkeypatch,
     assert cli.main(["scan-clean", str(src), "-o", str(out)]) == 2
     summary = json.loads(out.with_name("a-clean.scan-clean.json").read_text("utf-8"))["summary"]
     (more,), (still,) = summary["more_crooked"], summary["still_crooked"]
+    assert summary["left_crooked"] == [still]                       # well over the smallest turn
     assert more["page"] == 1 and abs(abs(more["before"]) - 0.3) < 0.1 and abs(abs(more["after"]) - 0.7) < 0.1
     assert still["page"] == 2 and abs(abs(still["skew"]) - 1.5) < 0.1
     with pymupdf.open(out) as b:
         assert abs(abs(shown_skew(b[0])[0]) - 0.7) < 0.1             # what the list says is so
     text = capsys.readouterr().out
     assert "more crooked" in text and "p. 1 (" in text and "still over 0.25" in text
+    assert "off by 0.4 degrees or more: p. 2" in text
+
+
+def test_a_page_left_just_over_the_smallest_turn_is_listed_only(tmp_path, monkeypatch):
+    """The two measures (stored picture, rendered page) differ by a tenth or two of a degree,
+    so a page a little over --min-turn as shown is listed without exit code 2; one that is
+    0.15 degrees or more over it was missed, and gives exit code 2."""
+    real = clean._turns
+    monkeypatch.setattr(clean, "_turns", lambda page, info: (lambda f: f and (f[0], 0.0))(real(page, info)))
+    dark, *_ = synth.typeset(synth.ENGLISH)
+    for off, code, left in ((0.33, 0, 0), (0.6, 2, 1)):
+        doc = pymupdf.open()
+        page = doc.new_page(width=synth.OCR_W, height=synth.OCR_H)
+        synth.place(page, synth.g4(doc, synth.to_black(dark)),
+                    pymupdf.Matrix(synth.OCR_W, 0, 0, synth.OCR_H, 0, 0) * pymupdf.Matrix(off))
+        src, out = tmp_path / f"{code}.pdf", tmp_path / f"{code}-clean.pdf"
+        doc.save(src)
+        assert cli.main(["scan-clean", str(src), "-o", str(out)]) == code
+        summary = json.loads(out.with_name(f"{code}-clean.scan-clean.json").read_text("utf-8"))["summary"]
+        assert summary["more_crooked"] == [] and len(summary["still_crooked"]) == 1
+        assert len(summary["left_crooked"]) == left
 
 
 def test_page_with_a_link_is_cleaned_but_not_turned(tmp_path):
@@ -599,7 +622,7 @@ def test_exit_code_and_summary_keys():
     assert clean.exit_code({"summary": summary}) == 0
     for k in clean.LOOK:
         assert clean.exit_code({"summary": {**summary, k: [{"page": 1}]}}) == 2
-    assert "more_crooked" in clean.LOOK
+    assert "more_crooked" in clean.LOOK and "left_crooked" in clean.LOOK
     assert clean.exit_code({"summary": {**summary, "still_crooked": [{"page": 1}]}}) == 0
 
 

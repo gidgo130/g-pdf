@@ -225,8 +225,10 @@ pictures of the pages most worth a look and sheets of the removed pieces. Withou
 The turn is worked out from the stored picture, so the result is measured
 separately: every cleaned page of the written file is rendered and its skew
 read as a reader sees it. A page that stands more crooked than before its turn
-is listed (exit code 2), and so is a page still over `--min-turn` that was
-not held back for a stated reason.
+is listed and gives exit code 2. A page still over `--min-turn` that was not
+held back for a stated reason is listed too; it gives exit code 2 only when it
+is 0.15 degrees or more over it, because the two measures differ by a tenth or
+two of a degree on a page near the limit.
 
 What is cleaned depends on how a page is stored:
 
@@ -729,12 +731,13 @@ Every change is in the report. Exit code 2 means pages the PDF has are missing f
 the export, other Markdown files were found in the folder, or (md-check-formulas)
 some numbers were not found on their page.
 
-### An index of the books (md-index) and filing the PDFs (library-copy)
+### An index of the books (md-index) and filing the PDFs (library-copy, replace-file)
 
 ```powershell
 gpdf-cli md-index md --books books [--extra other.json] [--intro intro.md] [--title "My books"]
 gpdf-cli md-index md --check
 gpdf-cli library-copy library.txt --to "D:\Library\Quality" [--record record.json] [--dry-run]
+gpdf-cli replace-file clean.pdf ocr\book.pdf "D:\Library\Quality\Author - Book.pdf" --keep replaced
 ```
 
 `md-index` writes `md\index.md` (a table of the books, then each book's note and
@@ -750,6 +753,16 @@ has one `source|Name in the library.pdf` line per file. Each copy gets its name
 only when its SHA-256 equals the source's. A file already there with the same
 bytes is left, and one with other bytes is not replaced without `--replace`.
 Nothing is deleted.
+
+`replace-file` puts a new version of a file in every place the old one lies,
+and keeps the old one. Each replaced file is first copied into the `--keep`
+folder under its own name and compared; then the new file is copied over it and
+compared. `--sha256` refuses a new file that is not the one you checked, and
+`--record` writes sizes and SHA-256 values to a JSON file. A target that already
+is the new file is left, so a second run changes nothing. A target that is not
+found, or whose name the `--keep` folder already holds with other bytes, is
+left as it is (exit code 2). Unlike `library-copy --replace`, which overwrites,
+nothing is lost.
 
 ## Keyboard shortcuts
 

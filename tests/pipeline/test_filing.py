@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""gpdf-cli library-copy: files into a library folder under their names, each checked."""
+"""gpdf-cli library-copy: files into a library folder under their names, each checked;
+gpdf-cli replace-file: a checked file in place of others, which are kept."""
 
+import hashlib
 import json
 
 import pytest
@@ -81,3 +83,80 @@ def test_spec_is_checked(tmp_path):
             filing.parse_spec(text, tmp_path)
     rows = filing.parse_spec("sub/a.pdf|A.pdf\n", tmp_path)
     assert rows == [(tmp_path / "sub" / "a.pdf", "A.pdf")]
+
+
+@pytest.fixture
+def placed(tmp_path):
+    """A new file, and the old one in a working folder and (under a library name) a library."""
+    new = tmp_path / "work" / "clean.pdf"
+    new.parent.mkdir()
+    new.write_bytes(b"%PDF-1.4 cleaned" * 40)
+    a, b = tmp_path / "ocr" / "bread.pdf", tmp_path / "Library" / "Baker - Bread 2e.pdf"
+    for target in (a, b):
+        target.parent.mkdir()
+        target.write_bytes(b"%PDF-1.4 as scanned" * 30)
+    return new, a, b, tmp_path / "kept"
+
+
+def test_replace_file_keeps_what_it_replaces(placed, capsys):
+    new, a, b, keep = placed
+    old, record = a.read_bytes(), keep.parent / "record.json"
+    args = ["replace-file", str(new), str(a), str(b), "--keep", str(keep),
+            "--sha256", filing.sha256(new).upper(), "--record", str(record)]
+    assert cli.main(args) == 0
+    assert a.read_bytes() == b.read_bytes() == new.read_bytes()
+    assert sorted(p.name for p in keep.iterdir()) == ["Baker - Bread 2e.pdf", "bread.pdf"]
+    assert all(p.read_bytes() == old for p in keep.iterdir())
+    rec = json.loads(record.read_text("utf-8"))
+    assert rec["sha256"] == filing.sha256(new) and rec["bytes"] == len(new.read_bytes())
+    assert rec["counts"] == {"replaced": 2, "same": 0, "refused": 0, "missing": 0}
+    assert rec["files"][0]["old_sha256"] == hashlib.sha256(old).hexdigest()
+    assert rec["files"][1]["kept"] == str(keep / "Baker - Bread 2e.pdf")
+    assert "2 replaced" in capsys.readouterr().out
+    assert sorted(p.name for p in a.parent.iterdir()) == ["bread.pdf"]      # no temporary file left
+    assert cli.main(args) == 0                                              # again: nothing to do
+    assert "2 already the new file" in capsys.readouterr().out
+    assert all(p.read_bytes() == old for p in keep.iterdir())
+
+
+def test_replace_file_never_overwrites_a_kept_file(placed, capsys):
+    new, a, b, keep = placed
+    keep.mkdir()
+    (keep / "bread.pdf").write_bytes(b"an earlier version, kept before")
+    old = a.read_bytes()
+    gone = a.parent / "not there.pdf"
+    assert cli.main(["replace-file", str(new), str(a), str(gone), str(b), "--keep", str(keep)]) == 2
+    out = capsys.readouterr().out
+    assert a.read_bytes() == old and "NOT replaced" in out and "not found" in out
+    assert (keep / "bread.pdf").read_bytes() == b"an earlier version, kept before"
+    assert b.read_bytes() == new.read_bytes() and not gone.exists()         # the good one went in
+    assert (keep / "Baker - Bread 2e.pdf").read_bytes() == old
+
+
+def test_replace_file_refusals_and_dry_run(placed, capsys):
+    new, a, b, keep = placed
+    old = a.read_bytes()
+    assert cli.main(["replace-file", str(new), str(a), "--keep", str(keep), "--dry-run"]) == 0
+    assert a.read_bytes() == old and not keep.exists()
+    assert "would be replaced" in capsys.readouterr().out
+    assert cli.main(["replace-file", str(new), str(a), "--keep", str(keep),
+                     "--sha256", "0" * 64]) == 1
+    assert "not the file that was checked" in capsys.readouterr().err
+    assert cli.main(["replace-file", str(new.with_name("no.pdf")), str(a), "--keep", str(keep)]) == 1
+    assert cli.main(["replace-file", str(new), str(new), "--keep", str(keep)]) == 1
+    assert cli.main(["replace-file", str(new), str(a), "--keep", str(a.parent)]) == 1
+    assert "folder of" in capsys.readouterr().err
+    assert a.read_bytes() == b.read_bytes() == old and not keep.exists()
+
+
+def test_replace_file_two_old_files_of_one_name(placed, capsys):
+    """Two targets with the same name and different bytes cannot both be kept under it: the
+    second is left, and a dry run says so too."""
+    new, a, b, keep = placed
+    twin = b.parent / a.name
+    twin.write_bytes(b"another old version")
+    for extra, code in ((["--dry-run"], 2), ([], 2)):
+        assert cli.main(["replace-file", str(new), str(a), str(twin), "--keep", str(keep), *extra]) == code
+        out = capsys.readouterr().out
+        assert "NOT replaced" in out and ("1 would be replaced" if extra else "1 replaced") in out
+    assert a.read_bytes() == new.read_bytes() and twin.read_bytes() == b"another old version"
