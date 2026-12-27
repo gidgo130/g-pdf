@@ -69,6 +69,7 @@ LINE_EDGE = 0.03            # a removed line further than this from the page edg
 SPECKS = 1e-4               # removed ink under this share of the page's pixels is specks
 SHOWN_DPI = 120             # a written page is rendered at this resolution to measure its skew
 MORE_CROOKED = 0.1          # degrees: a turned page this much further off than before is listed
+LEFT_CROOKED = 0.15         # degrees over the smallest turn: such a page was missed, not left
 TILES = (12, 9)             # crops per sheet of removed pieces
 HOLES = {"3ring": (1.25 / 11, 5.5 / 11, 9.75 / 11)}      # US letter, holes 4.25 in apart
 BINDINGS = ("left", "top", "right", "bottom", "auto")
@@ -601,9 +602,13 @@ def shown_skews(new, rows, min_turn) -> dict:
     written file ``new`` (the turn is taken from the stored print; an image placed at an
     angle, a rotated page or a mistake in the turn only shows here). Each row gets
     ``shown_skew`` and ``shown_conf``. Returns the turned pages that stand further off
-    than before their turn (the skew before is the skew after plus the turn), and the
-    other pages still more than ``min_turn`` off for no reason the row gives."""
+    than before their turn (the skew before is the skew after plus the turn), the other
+    pages still more than ``min_turn`` off for no reason the row gives, and those of them
+    that are ``LEFT_CROOKED`` or more over it: the measure on the stored picture and the one
+    on the rendering differ by a tenth or two of a degree, so a page just over ``min_turn``
+    here was under it there, but one well over it should have been turned."""
     more, still = [], []
+    limit = round(min_turn + LEFT_CROOKED, 3)
     for r in rows:
         if r["kind"] == "other" or r.get("skipped"):
             continue
@@ -619,7 +624,8 @@ def shown_skews(new, rows, min_turn) -> dict:
             more.append({"page": r["page"], "before": before, "after": angle})
         elif abs(angle) > min_turn and not r.get("not_turned"):
             still.append({"page": r["page"], "skew": angle})
-    return {"more_crooked": more, "still_crooked": still}
+    return {"more_crooked": more, "still_crooked": still,
+            "left_crooked": [r for r in still if abs(r["skew"]) >= limit]}
 
 
 def _short(nums, k=12) -> str:
@@ -783,7 +789,8 @@ def clean_document(src, out=None, opts=None, pages=None, force=False, samples=No
             with pymupdf.open(src) as ref, pymupdf.open(tmp) as new:
                 report["summary"].update(compare(ref, new))
                 report["summary"].update(shown_skews(new, rows, opts.min_turn) if opts.deskew
-                                         else {"more_crooked": [], "still_crooked": []})
+                                         else {"more_crooked": [], "still_crooked": [],
+                                               "left_crooked": []})
                 if samples:
                     which = [n + 1 for n in shown] if shown is not None else pick_samples(rows)
                     report["samples"] = {"folder": str(samples), "pages": which,
@@ -802,11 +809,11 @@ def clean_document(src, out=None, opts=None, pages=None, force=False, samples=No
 
 
 PRINT = ("words_lost_ink", "removed_marks", "removed_lines_off_edge", "wiped_marks")
-LOOK = (*PRINT, "more_crooked")
+LOOK = (*PRINT, "more_crooked", "left_crooked")
 
 
 def exit_code(report) -> int:
     """0 ok; 2 written, but something that may be print was removed (words of the text
-    layer lost ink, or a glyph-sized piece or a line away from the edge went), or a turn
-    left a page more crooked than it was."""
+    layer lost ink, or a glyph-sized piece or a line away from the edge went), a turn left
+    a page more crooked than it was, or a page is still well over the smallest turn."""
     return 2 if any(report["summary"][k] for k in LOOK) else 0

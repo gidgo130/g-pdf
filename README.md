@@ -225,8 +225,10 @@ pictures of the pages most worth a look and sheets of the removed pieces. Withou
 The turn is worked out from the stored picture, so the result is measured
 separately: every cleaned page of the written file is rendered and its skew
 read as a reader sees it. A page that stands more crooked than before its turn
-is listed (exit code 2), and so is a page still over `--min-turn` that was
-not held back for a stated reason.
+is listed and gives exit code 2. A page still over `--min-turn` that was not
+held back for a stated reason is listed too; it gives exit code 2 only when it
+is 0.15 degrees or more over it, because the two measures differ by a tenth or
+two of a degree on a page near the limit.
 
 What is cleaned depends on how a page is stored:
 

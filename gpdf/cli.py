@@ -103,7 +103,7 @@ not read a file or run a trial page, apply or export refused a file, structure c
 not read a working file (not found, or changed since the export), handoff skipped an
 entry, toc-bookmarks placed an entry only weakly, fix-sideways found no page to turn,
 scan-clean removed something that may be print (words that lost ink, glyph-sized pieces)
-or left a page more crooked than it was,
+or left a page more crooked than it was or well over the smallest turn,
 md-assemble found pages the export lacks or other Markdown files in its folder,
 md-check-formulas found numbers not on their page, md-index found a link that leads
 nowhere, or library-copy left a file out (its source is missing, or a different file has
@@ -868,7 +868,8 @@ def build_parser() -> argparse.ArgumentParser:
                                     "file is then rendered and its skew measured as a reader "
                                     "sees it: a page left more crooked than before its turn "
                                     "also gives exit code 2, and pages still over --min-turn "
-                                    "are listed. Without -o, only the "
+                                    "are listed (exit code 2 when one is 0.15 degrees or "
+                                    "more over it). Without -o, only the "
                                     "report and the samples are written: try a few pages "
                                     "with --pages and --samples before a whole book. Page "
                                     "kinds: 1-bit (edges, streaks, dust), one 8-bit image on "
@@ -2032,6 +2033,11 @@ def _scan_clean(args, clean) -> int:
         print(f"  still over {opts.min_turn:g} degrees off as shown: "
               f"p. {_pages([r['page'] for r in s['still_crooked']][:20])}"
               + (" ..." if len(s["still_crooked"]) > 20 else ""))
+    if s["left_crooked"]:
+        print(f"    of these, off by {opts.min_turn + clean.LEFT_CROOKED:g} degrees or more: "
+              f"p. {_pages([r['page'] for r in s['left_crooked']][:20])}"
+              + (" ..." if len(s["left_crooked"]) > 20 else "")
+              + "; look at these pages before using the file")
     if s["marks_off_page"]:
         print("  marks of the text layer at the page edge that the turn moved off the page: "
               f"p. {_pages([r['page'] for r in s['marks_off_page']])}")
