@@ -178,6 +178,55 @@ the run to those pages, and `--jobs N` sets how many Tesseract processes run at
 once (the default is one fewer than the number of CPUs). If Tesseract fails on
 a page, that page is left without text and the command exits with code 2.
 
+## Book prep: cleaning a scan
+
+`gpdf-cli scan-clean` removes the dark edges of a scanned book, whitens the
+paper of layered scans and straightens skewed pages, into a new file:
+
+```powershell
+gpdf-cli scan-clean book.pdf --pages 9,20,35 --samples samples      # try three pages: pictures only
+gpdf-cli scan-clean book.pdf -o clean.pdf --samples samples         # the whole book
+```
+
+Nothing is resampled. Images are edited where they are stored, and a skewed
+page is straightened by turning its whole content, so the text layer turns
+with the picture. Pages, bookmarks, page labels, metadata and text are compared
+with the source, and nothing is written if they differ.
+
+The rules judge shape and place, not meaning, so every run reports what may
+have been print:
+
+- words of the text layer that lost ink under them;
+- every removed piece that did not touch the page border: pieces the size of a
+  letter, and lines away from the page edge (a printed rule or an ornament in
+  the outer margin, clear of the text, looks like a scan edge);
+- ink still lying along an edge, per page.
+
+Any of the first two gives exit code 2. `--samples DIR` writes before and after
+pictures of the pages most worth a look and sheets of the removed pieces. Without
+`-o` only the report and the pictures are written, so try a few pages first.
+
+What is cleaned depends on how a page is stored:
+
+- **1-bit pages:** dark edges, streaks and dust in the margin. `--edge-lines`
+  runs the rules a second time and removes what is left of an edge line.
+- **One 8-bit image on white paper:** the scan's own dark edge strip. The
+  gutter shadow goes only with `--binding left` (or `top`, `right`, `bottom`,
+  `auto`), punch holes only with `--holes 3ring` or their places along the
+  edge. A changed JPEG is stored again with its own tables, at about the same
+  size; `--jpeg lossless` keeps untouched pixels exactly and is several times
+  larger. Grey paper is not whitened on these pages.
+- **Background under a masked foreground** (Internet Archive scans): the paper
+  goes white through one tone curve. Show-through fades to about half; it is
+  not removed, because faint table rules are as light as show-through.
+
+Covers, dark pages and pages stored any other way are left as they are and
+listed. A page with links is cleaned but not turned. `--min-turn` sets the
+smallest skew that is straightened (default 0.25 degrees; about 0.4 suits
+150 dpi colour pages, which viewers draw slightly softer when turned).
+`--profile FILE` reads the options from a JSON file, including `top_marks` for
+a copier's mark at a fixed place near the top edge.
+
 ## Book prep: finishing a PDF
 
 Five commands finish a searchable PDF. Each writes new files and never changes

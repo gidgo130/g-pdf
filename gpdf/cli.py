@@ -66,6 +66,12 @@
     gpdf-cli fix-sideways IN -o OUT --pages RANGE --lang L [--turn 90|180|270] [--tesseract PATH]
                                                     # turn sideways scans upright where
                                                     # Tesseract reads them better; new OCR
+    gpdf-cli scan-clean IN [-o OUT] [--pages RANGE] [--edge-lines] [--no-deskew]
+                        [--binding SIDE] [--holes 3ring|F,F,F] [--profile FILE]
+                        [--samples DIR [--sample-pages RANGE]] [--report FILE]
+                                                    # dark edges, punch holes, grey paper and
+                                                    # skew of a scan, nothing resampled; pages,
+                                                    # bookmarks and text kept and checked
     gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S]
                         [--wait-engines MIN] -- CMD ...
                                                     # run a long step, stop it when its log
@@ -84,6 +90,7 @@ reviewed (or spreads could not be split), OCR failed on some pages, the survey c
 not read a file or run a trial page, apply or export refused a file, structure could
 not read a working file (not found, or changed since the export), handoff skipped an
 entry, toc-bookmarks placed an entry only weakly, fix-sideways found no page to turn,
+scan-clean removed something that may be print (words that lost ink, glyph-sized pieces),
 md-assemble found pages the export lacks or other Markdown files in its folder, or
 md-check-formulas found numbers not on their page; 1 error (for backup, also a copy
 that does not match its source; for toc-bookmarks, an entry it could not place).
@@ -802,6 +809,73 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the tesseract executable (default: $GPDF_TESSERACT, PATH, then "
                          r"C:\Program Files\Tesseract-OCR)")
     fs.add_argument("--force", action="store_true", help="replace an existing OUT")
+    cl = sub.add_parser("scan-clean", help="clean a scanned book: dark edges, holes, paper, skew",
+                        description="Write OUT: IN with the dark scan edges removed, the paper "
+                                    "of layered scans whitened and skewed pages straightened. "
+                                    "Nothing is resampled: images are edited where they are "
+                                    "stored, and a skewed page is straightened by a turn of "
+                                    "its whole content, so the text layer turns with the "
+                                    "picture. Pages, bookmarks, page labels, metadata and text "
+                                    "are compared with IN, and nothing is written if they "
+                                    "differ. The ink under every word of the text layer is "
+                                    "compared before and after, and every removed piece that "
+                                    "did not touch the page border is listed. Words that "
+                                    "lost ink, removed glyph-sized pieces and removed lines "
+                                    "away from the edge give exit code 2: look at them, a "
+                                    "rule may have taken print for an edge (a printed rule "
+                                    "or ornament in the outer margin, clear of the text, "
+                                    "looks like one). Without -o, only the "
+                                    "report and the samples are written: try a few pages "
+                                    "with --pages and --samples before a whole book. Page "
+                                    "kinds: 1-bit (edges, streaks, dust), one 8-bit image on "
+                                    "white paper (a band along each side: the scan's edge "
+                                    "strip; gutter shadow and punch holes only on request), "
+                                    "background + masked foreground (paper to white). Other "
+                                    "pages, covers and dark pages are left as they are and "
+                                    "listed.")
+    cl.add_argument("input", metavar="IN", type=Path, help="the scanned PDF")
+    cl.add_argument("-o", "--out", metavar="OUT", type=Path,
+                    help="the new PDF (never the source); without it, check only")
+    cl.add_argument("--pages", metavar="RANGE",
+                    help="clean only these pages (1-based, e.g. 9,20-35); the others are "
+                         "copied as they are")
+    cl.add_argument("--edge-lines", action="store_true", default=None,
+                    help="1-bit pages: run the edge rules a second time and remove what is "
+                         "left of an edge line (narrow dashes in one line along a page side, "
+                         "clear of the text)")
+    cl.add_argument("--no-deskew", action="store_true", help="do not straighten pages")
+    cl.add_argument("--min-turn", type=float, metavar="DEG",
+                    help="leave a skew smaller than this (default 0.25; a turned image is "
+                         "drawn slightly softer, so use about 0.4 for 150 dpi colour pages)")
+    cl.add_argument("--dpi", type=int, metavar="N",
+                    help="the scan's resolution (default: measured on each page)")
+    cl.add_argument("--binding", choices=("left", "top", "right", "bottom", "auto"),
+                    help="8-bit pages: the bound side as seen, where the gutter shadow is "
+                         "removed (auto: left on upright pages, top on landscape ones); "
+                         "default: no side, only the scan's own edge strip goes")
+    cl.add_argument("--holes", metavar="PLACES",
+                    help="8-bit pages: remove punch holes at these places along the long "
+                         "sides: 3ring (US letter), or fractions of the side's length such "
+                         "as 0.11,0.5,0.89; default: none")
+    cl.add_argument("--jpeg", metavar="HOW",
+                    help="how a changed JPEG page is stored: same (default: its own "
+                         "quantisation tables, same size), lossless (several times larger) "
+                         "or q<quality>, e.g. q90")
+    cl.add_argument("--profile", type=Path, metavar="FILE",
+                    help="a JSON file with any of these options (dpi, deskew, min_turn, "
+                         "edge_lines, binding, holes, jpeg) and top_marks: a copier's "
+                         'arc-shaped mark near the top edge, {"odd": [from, to], "even": '
+                         "[from, to]} in inches from the left edge, by odd and even page "
+                         "of the file; options on the command line win")
+    cl.add_argument("--samples", type=Path, metavar="DIR",
+                    help="write before | after pictures (pNNNN.png) of the sample pages here")
+    cl.add_argument("--sample-pages", metavar="RANGE",
+                    help="the pages to picture (default: every page with a word that lost "
+                         "ink, the three pages that lost the most ink and a turned page)")
+    cl.add_argument("--report", type=Path, metavar="FILE",
+                    help="the report (JSON, a row per page; default: next to OUT, "
+                         "<name>.scan-clean.json)")
+    cl.add_argument("--force", action="store_true", help="replace an existing OUT")
     ma = sub.add_parser("md-assemble", help="a book as Markdown files from a math-export folder",
                         description="Turn a math-export folder into the book's Markdown: one "
                                     "file per chapter (from the PDF's bookmarks) plus the whole "
@@ -966,6 +1040,8 @@ def main(argv: list[str] | None = None) -> int:
         return _math_crosscheck_main(args)
     if args.command in FINISH_COMMANDS:
         return _finish_main(args)
+    if args.command == "scan-clean":
+        return _scan_clean_main(args)
     if args.command == "md-assemble":
         return _md_assemble_main(args)
     if args.command == "md-check-formulas":
@@ -1673,6 +1749,94 @@ def _math_invention_check_main(args) -> int:
     print(invention.report(res["summary"]))
     print(("dry run: no flags written; " if args.dry_run else "") + f"report in {res['report']}")
     return EXIT_OK
+
+
+def _scan_clean_main(args) -> int:
+    try:
+        from gpdf.pipeline.scanclean import clean
+    except ModuleNotFoundError as e:
+        if e.name in ("numpy", "PIL"):
+            print(f"gpdf-cli: {PREP_HINT}", file=sys.stderr)
+            return EXIT_ERROR
+        raise
+    try:
+        return _scan_clean(args, clean)
+    except (clean.OcrError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 - one line for the user, not a traceback
+        print(f"gpdf-cli: unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
+    return EXIT_ERROR
+
+
+def _scan_clean(args, clean) -> int:
+    import json
+
+    given = clean.load_profile(args.profile) if args.profile else {}
+    for name in ("edge_lines", "min_turn", "dpi", "binding", "holes", "jpeg"):
+        if getattr(args, name) is not None:
+            given[name] = getattr(args, name)
+    if args.no_deskew:
+        given["deskew"] = False
+    opts = clean.Options(**given).check()
+    report = clean.clean_document(args.input, args.out, opts, pages=args.pages,
+                                  force=args.force, samples=args.samples,
+                                  sample_pages=args.sample_pages,
+                                  progress=_progress("scan-clean"))
+    path = args.report or (args.out.with_name(f"{args.out.stem}.scan-clean.json")
+                           if args.out else None)
+    if path:
+        path.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n",
+                        encoding="utf-8", newline="\n")
+    s = report["summary"]
+    kinds = ", ".join(f"{n} {k}" for k, n in sorted(s["kinds"].items()))
+    if args.out:
+        print(f"wrote {args.out}: {len(report['pages'])} of {report['pages_total']} pages "
+              f"read ({kinds}); {report['size_before']:,} -> {report['size_after']:,} bytes")
+    else:
+        print(f"checked {args.input}: {len(report['pages'])} of {report['pages_total']} "
+              f"pages read ({kinds}); nothing written (no -o)")
+    print(f"  changed {len(s['changed'])} pages, straightened {len(s['turned'])}; pages, "
+          f"bookmarks, labels, metadata and text as in the source; words sit within "
+          f"{s['word_misfit_pt']:.2f} pt of their turned place")
+    if s["left_as_is"]:
+        print(f"  left as they are: p. {_pages([r['page'] for r in s['left_as_is']][:20])}"
+              + (" ..." if len(s["left_as_is"]) > 20 else "") + " (reasons in the report)")
+    if s["not_turned"]:
+        print(f"  skewed but not turned: p. {_pages([r['page'] for r in s['not_turned']][:20])}")
+    if s["marks_off_page"]:
+        print("  marks of the text layer at the page edge that the turn moved off the page: "
+              f"p. {_pages([r['page'] for r in s['marks_off_page']])}")
+    if s["edge_residue"]:
+        print(f"  ink still lying along an edge on {len(s['edge_residue'])} pages "
+              f"({sum(r['px'] for r in s['edge_residue']):,} px): "
+              f"p. {_pages([r['page'] for r in s['edge_residue']][:20])}"
+              + (" ..." if len(s["edge_residue"]) > 20 else ""))
+    if report.get("samples"):
+        print(f"  samples: {len(report['samples']['files'])} pictures in "
+              f"{report['samples']['folder']}")
+    if path:
+        print(f"  report: {path}")
+    lost = s["words_lost_ink"]
+    print(f"  {s['words_checked']:,} words of the text layer checked; {len(lost)} lost ink")
+    for w in lost[:30]:
+        print(f"    p. {w['page']:>4}  {w['word']!r}  lost {w['lost']:.0%} of {w['ink_px']} px"
+              f"  at {w['at'][0]:.2f}, {w['at'][1]:.2f} of the page")
+    if len(lost) > 30:
+        print(f"    ... and {len(lost) - 30} more in the report")
+    marks, lines, wiped = s["removed_marks"], s["removed_lines_off_edge"], s["wiped_marks"]
+    if marks or lines:
+        print(f"  removed without touching the page border: {len(marks)} glyph-sized "
+              f"pieces (p. {_pages(sorted({m['page'] for m in marks})[:20])}), {len(lines)} "
+              f"lines away from the edge (p. {_pages(sorted({m['page'] for m in lines})[:20])})")
+    if wiped:
+        print(f"  dark marks wiped inside an edge shadow: p. {_pages([w['page'] for w in wiped][:20])}")
+    if clean.exit_code(report):
+        print("  look at these before using the file: a rule may have taken print for an "
+              "edge (junk the old OCR read from a dark edge is listed too)"
+              + ("; the removed pieces are pictured in the samples folder"
+                 if report.get("samples", {}).get("pieces") else
+                 "; --samples DIR pictures the removed pieces"))
+    return clean.exit_code(report)
 
 
 def _md_assemble_main(args) -> int:
