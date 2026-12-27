@@ -178,6 +178,22 @@ the run to those pages, and `--jobs N` sets how many Tesseract processes run at
 once (the default is one fewer than the number of CPUs). If Tesseract fails on
 a page, that page is left without text and the command exits with code 2.
 
+To redo a poor OCR layer without making any page worse, give an independent
+reading of the pages to judge by:
+
+```powershell
+gpdf-cli ocr book.pdf -o out --lang eng --replace-if-better --reference export
+```
+
+`export` is a math-export folder (`pages\pNNN.md`) or a folder of `pNNN.md` or
+`pNNN.txt` files, where `p001` is file page 1. A page that has an OCR layer is
+read again and takes the new text only if its word agreement with the
+reference is not lower, it has at least 97 % as many words, its share of
+suspect words is not higher, and it is strictly better on the first or the
+last of these. Every other page keeps its text. A page without a reference
+page keeps its text too, and printed (visible) text is never touched. The
+report lists the figures for every page.
+
 ## Book prep: cleaning a scan
 
 `gpdf-cli scan-clean` removes the dark edges of a scanned book, whitens the

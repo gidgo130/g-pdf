@@ -7,6 +7,9 @@
     gpdf-cli split book.pdf -o OUTDIR --sheet-only [--decisions FILE]
                                                     # rewrite only the review sheet
     gpdf-cli ocr book.pdf -o OUTDIR --lang spa      # invisible text over the scans
+    gpdf-cli ocr book.pdf -o OUTDIR --lang eng --replace-if-better --reference EXPORT
+                                                    # redo the OCR layer only on the pages
+                                                    # where the new text is better
     gpdf-cli survey ROOT [ROOT ...] --catalogue DIR [--derived DIR]
                                                     # read-only catalogue + suggestions
     gpdf-cli survey --sheet-only --catalogue DIR    # rewrite only its review sheet
@@ -157,7 +160,15 @@ def build_parser() -> argparse.ArgumentParser:
                        description="Write OUTDIR/<name>_ocr.pdf: every page with a scan image "
                                    "and no text gets an invisible Tesseract text layer over "
                                    "the untouched image. Pages that already have text are "
-                                   "left as they are.")
+                                   "left as they are. With --replace-if-better and "
+                                   "--reference, a page that has an OCR layer is read again "
+                                   "and takes the new text only if an independent reading "
+                                   "of the page says it is better: its word agreement with "
+                                   "the reference is not lower, it has at least 97 % as "
+                                   "many words, its share of suspect words is not higher, "
+                                   "and it is strictly better on the first or the last. "
+                                   "Every other page keeps its text; printed (visible) text "
+                                   "is never touched.")
     o.add_argument("input", metavar="IN", type=Path, help="the scanned PDF")
     o.add_argument("-o", "--outdir", metavar="OUTDIR", type=Path, required=True,
                    help="folder for the output files (created if missing)")
@@ -167,6 +178,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Tesseract processes in parallel (default: CPU count - 1)")
     o.add_argument("--pages", metavar="RANGE",
                    help="only these pages (1-based), e.g. 40-59 or 1,3,7-")
+    o.add_argument("--replace-if-better", action="store_true",
+                   help="also read the pages that have an OCR layer, and replace it where "
+                        "the new text is better (needs --reference)")
+    o.add_argument("--reference", metavar="DIR", type=Path,
+                   help="an independent reading of the pages to judge by: a math-export "
+                        "folder (pages/pNNN.md) or a folder of pNNN.md / pNNN.txt files, "
+                        "p001 = file page 1; a page without one keeps its text")
     o.add_argument("--force", action="store_true", help="replace existing output files")
     o.add_argument("--report", metavar="FILE", type=Path,
                    help="where to write the JSON report (default: "
@@ -1192,6 +1210,11 @@ def _split_chapters(args, finish) -> int:
 def _ocr_main(args, parser) -> int:
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be at least 1")
+    if args.replace_if_better and not args.reference:
+        parser.error("--replace-if-better needs --reference DIR: which of two text layers "
+                     "is better cannot be told without an independent reading of the pages")
+    if args.reference and not args.replace_if_better:
+        parser.error("--reference is used with --replace-if-better")
     try:
         from gpdf.pipeline import ocr, tesseract
     except ModuleNotFoundError as e:
@@ -1223,11 +1246,50 @@ def _ocr(args, ocr, tesseract) -> int:
         raise ocr.OcrError(f"{out} already exists (pass --force to replace it)")
     tess = tesseract.prepare(args.lang, args.tesseract)
     args.outdir.mkdir(parents=True, exist_ok=True)
+    if args.replace_if_better:
+        return _reocr(args, src, out, report_path, tess)
     report = ocr.ocr_document(src, out, args.lang, jobs=args.jobs, pages=args.pages,
                               force=args.force, tess=tess, progress=_progress("ocr"))
     report.save(report_path)
     _print_ocr(report, ocr, out, report_path)
     return report.exit_code
+
+
+def _reocr(args, src, out, report_path, tess) -> int:
+    try:
+        from gpdf.pipeline import reocr
+    except ModuleNotFoundError as e:
+        if e.name == "wordfreq":
+            print(f"gpdf-cli: {PREP_HINT}", file=sys.stderr)
+            return EXIT_ERROR
+        raise
+    report = reocr.reocr_document(src, out, args.lang, args.reference, jobs=args.jobs,
+                                  pages=args.pages, force=args.force, tess=tess,
+                                  progress=_progress("ocr"))
+    reocr.save_report(report, report_path)
+    rows = report["pages"]
+
+    def pages(status):
+        return [r["page"] for r in rows if r["status"] == status]
+
+    print(f"wrote {out}: {len(rows)} of {report['pages_total']} pages checked "
+          f"({report['summary']['seconds']:.1f} s); reference {report['reference']}")
+    for status, label in ((reocr.REPLACED, "new text (better than the old layer)"),
+                          (reocr.KEPT, "kept their text (the new reading is not better)"),
+                          (reocr.NO_REFERENCE, "kept their text (no reference page)"),
+                          (reocr.VISIBLE, "have printed text: left as they are"),
+                          ("ocr", "had no text: OCR'd"), ("blank", "blank"),
+                          ("no_image", "no image"), ("failed", "failed")):
+        if pages(status):
+            print(f"  {len(pages(status)):>4} {label}: p. {_pages(pages(status)[:30])}"
+                  + (" ..." if len(pages(status)) > 30 else ""))
+    for r in rows:
+        if r["status"] == reocr.REPLACED:
+            print(f"    p. {r['page']:>4}  agreement {r['f1_old']:.3f} -> {r['f1_new']:.3f}, "
+                  f"suspect words {r['suspect_old']} -> {r['suspect_new']} %, "
+                  f"words {r['words_old']} -> {r['words_new']}")
+    print(f"  report: {report_path}")
+    return EXIT_UNREVIEWED if report["summary"]["failed"] else EXIT_OK
 
 
 def _print_ocr(report, ocr, out, report_path):
