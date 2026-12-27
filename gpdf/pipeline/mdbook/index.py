@@ -18,6 +18,7 @@ import json
 import os
 import re
 from pathlib import Path
+from urllib.parse import unquote
 
 SCHEMA = 1
 INDEX, MANIFEST = "index.md", "manifest.json"
@@ -122,7 +123,10 @@ def entries_of(md_dir, books=None, extra=None) -> list[dict]:
 
 
 def _link(text, target) -> str:
-    return f"[{text}]({target.replace(' ', '%20')})"
+    """A space or a bracket would end the link early in a Markdown reader."""
+    for c in " ()":
+        target = target.replace(c, f"%{ord(c):02X}")
+    return f"[{text}]({target})"
 
 
 def _cell(value) -> str:
@@ -168,12 +172,16 @@ def _missing(md_dir, targets) -> list[str]:
 
 
 def check_links(md_dir, index, manifest) -> dict:
-    """Links of an index text and paths of a manifest text that lead nowhere."""
-    in_index = [m.replace("%20", " ") for m in LINK.findall(index)]
+    """Links of an index text and paths of a manifest text that lead nowhere. A link may
+    escape more than its spaces (a hand-edited index: %28, %C3%AD); it leads somewhere
+    when the file exists under the name as written or under the unescaped one."""
+    in_index = LINK.findall(index)
+    dead = [unquote(m) for m in in_index
+            if _missing(md_dir, [m.replace("%20", " ")]) and _missing(md_dir, [unquote(m)])]
     books = json.loads(manifest).get("books", [])
     in_manifest = [t for e in books for t in
                    [e.get("pdf"), e.get("markdown"), *[c.get("file") for c in e.get("chapters", [])]]]
-    return {"index_links": len(in_index), "index_missing": _missing(md_dir, in_index),
+    return {"index_links": len(in_index), "index_missing": sorted(dict.fromkeys(dead)),
             "manifest_paths": len([t for t in in_manifest if t]),
             "manifest_missing": _missing(md_dir, in_manifest)}
 

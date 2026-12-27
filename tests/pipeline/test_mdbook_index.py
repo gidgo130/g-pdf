@@ -116,3 +116,35 @@ def test_refusals(library, tmp_path, capsys):
     (md / "plain" / "plain.md").write_text("no front matter\n", "utf-8")
     assert cli.main(["md-index", str(md)]) == 1
     assert "front matter" in capsys.readouterr().err
+
+
+def test_check_reads_percent_escapes_in_index_links(library, tmp_path):
+    """A hand-edited index may escape more than spaces: (, ), ' and accented letters."""
+    md, _ = library
+    assert cli.main(["md-index", str(md)]) == 0
+    name = "Ovens (2nd) - Guía d'horno.pdf"
+    (tmp_path / "ocr" / name).write_bytes(b"%PDF-1.4")
+    index = (md / "index.md").read_text("utf-8")
+    assert index.count("](../ocr/bread.pdf)") == 1
+    index = index.replace("](../ocr/bread.pdf)",
+                          "](../ocr/Ovens%20%282nd%29%20-%20Gu%C3%ADa%20d%27horno.pdf)")
+    found = I.check_links(md, index, (md / "manifest.json").read_text("utf-8"))
+    assert found["index_links"] == 6 and found["index_missing"] == []
+    (tmp_path / "ocr" / "100%25 rye.pdf").write_bytes(b"%PDF-1.4")        # a real % in a file name
+    found = I.check_links(md, "[a](../ocr/100%25%20rye.pdf) [b](../ocr/100%2525%20rye.pdf)", '{"books": []}')
+    assert found["index_links"] == 2 and found["index_missing"] == []
+    assert I.check_links(md, "[a](../ocr/Ovens%20%28none%29.pdf)",
+                         '{"books": []}')["index_missing"] == ["../ocr/Ovens (none).pdf"]
+
+
+def test_a_file_name_with_brackets_gets_a_whole_link(library, tmp_path, capsys):
+    md, _ = library
+    (tmp_path / "ocr" / "Ovens (2nd).pdf").write_bytes(b"%PDF-1.4")
+    write(md / "ovens2" / "ovens2.md", {"title": "Ovens", "authors": [], "language": "en", "pages": 4,
+                                         "ocr": "none", "pdf": "../../ocr/Ovens (2nd).pdf"})
+    assert cli.main(["md-index", str(md)]) == 0
+    assert "every link leads to a file" in capsys.readouterr().out
+    assert "](../ocr/Ovens%20%282nd%29.pdf)" in (md / "index.md").read_text("utf-8")
+    (tmp_path / "ocr" / "Ovens (2nd).pdf").unlink()
+    assert cli.main(["md-index", str(md), "--check"]) == 2
+    assert "../ocr/Ovens (2nd).pdf" in capsys.readouterr().out
