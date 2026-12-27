@@ -722,6 +722,28 @@ Every change is in the report. Exit code 2 means pages the PDF has are missing f
 the export, other Markdown files were found in the folder, or (md-check-formulas)
 some numbers were not found on their page.
 
+### An index of the books (md-index) and filing the PDFs (library-copy)
+
+```powershell
+gpdf-cli md-index md --books books [--extra other.json] [--intro intro.md] [--title "My books"]
+gpdf-cli md-index md --check
+gpdf-cli library-copy library.txt --to "D:\Library\Quality" [--record record.json] [--dry-run]
+```
+
+`md-index` writes `md\index.md` (a table of the books, then each book's note and
+chapter files) and `md\manifest.json` (the same for programs) from the front
+matter of the files md-assemble wrote. `--books` is a folder of book files, whose
+`notes` become each book's note; `--extra` adds ready entries for books converted
+some other way. Every link is checked, and one that leads nowhere gives exit
+code 2. `--check` only checks the index and manifest that are there. Existing
+files are replaced only with `--force`.
+
+`library-copy` copies files into a folder under their library names. The spec
+has one `source|Name in the library.pdf` line per file. Each copy gets its name
+only when its SHA-256 equals the source's. A file already there with the same
+bytes is left, and one with other bytes is not replaced without `--replace`.
+Nothing is deleted.
+
 ## Keyboard shortcuts
 
 | Action | Shortcut |

@@ -90,6 +90,12 @@
                                                     # text restored from the text layer
     gpdf-cli md-check-formulas BOOK.md --pdf FINAL.pdf [--ocr-lang L] [--report FILE]
                                                     # numbers in the formulas not on the page
+    gpdf-cli md-index MD_DIR [--books DIR] [--extra FILE] [--intro FILE] [--title T] [--check]
+                                                    # index.md + manifest.json of the books
+                                                    # md-assemble wrote; every link checked
+    gpdf-cli library-copy SPEC --to DIR [--replace] [--record FILE] [--dry-run]
+                                                    # file PDFs under their library names
+                                                    # (source|name lines), each copy checked
 
 Exit codes: 0 ok; 2 finished, but flagged pages were left whole because they were not
 reviewed (or spreads could not be split), OCR failed on some pages, the survey could
@@ -97,9 +103,11 @@ not read a file or run a trial page, apply or export refused a file, structure c
 not read a working file (not found, or changed since the export), handoff skipped an
 entry, toc-bookmarks placed an entry only weakly, fix-sideways found no page to turn,
 scan-clean removed something that may be print (words that lost ink, glyph-sized pieces),
-md-assemble found pages the export lacks or other Markdown files in its folder, or
-md-check-formulas found numbers not on their page; 1 error (for backup, also a copy
-that does not match its source; for toc-bookmarks, an entry it could not place).
+md-assemble found pages the export lacks or other Markdown files in its folder,
+md-check-formulas found numbers not on their page, md-index found a link that leads
+nowhere, or library-copy left a file out (its source is missing, or a different file has
+its name); 1 error (for backup and library-copy, also a copy that does not match its
+source; for toc-bookmarks, an entry it could not place).
 
 With GPDF_BACKUP_DIR set, the commands that read your decisions (split --decisions or
 --sheet-only, survey, apply, export, structure, handoff) first back up private/book-prep
@@ -957,7 +965,102 @@ def build_parser() -> argparse.ArgumentParser:
                     help="text layer only: a number the layer lacks is a suspect")
     mn.add_argument("--report", type=Path, metavar="FILE",
                     help="write the suspects (page, numbers) to this JSON file")
+    mi = sub.add_parser("md-index", help="index.md and manifest.json of a folder of books",
+                        description="Write MD_DIR/index.md (a table of the books, then each "
+                                    "book's note and chapter files) and MD_DIR/manifest.json "
+                                    "(the same for programs) from the front matter of the "
+                                    "Markdown files md-assemble wrote: one folder per book, "
+                                    "<slug>/<slug>.md plus NN-<chapter>.md files. Paths are "
+                                    "relative to MD_DIR; no timestamps, so a re-run on "
+                                    "unchanged files writes the same bytes. Every link is "
+                                    "checked; one that leads nowhere is listed (exit code 2).")
+    mi.add_argument("md_dir", metavar="MD_DIR", type=Path, help="the folder of book folders")
+    mi.add_argument("--books", type=Path, metavar="DIR",
+                    help="a folder of book files (<slug>.json, as md-assemble's --book): "
+                         "each book's note is its \"notes\"")
+    mi.add_argument("--extra", type=Path, metavar="FILE",
+                    help="a JSON list of ready entries for books converted some other way "
+                         "(slug and title; optionally authors, edition, year, publisher, "
+                         "language, pages, ocr, pdf, markdown, chapters, source_file, notes), "
+                         "added after the folders' books")
+    mi.add_argument("--intro", type=Path, metavar="FILE",
+                    help="Markdown text to put under the title instead of the standard line")
+    mi.add_argument("--title", default="Index", metavar="TEXT", help="the index's heading")
+    mi.add_argument("--check", action="store_true",
+                    help="write nothing: check the links of the index.md and manifest.json "
+                         "that are there")
+    mi.add_argument("--force", action="store_true",
+                    help="replace an existing index.md and manifest.json")
+    lc = sub.add_parser("library-copy", help="copy files into a library folder under their names",
+                        description="Copy the files of a spec into DIR under their library "
+                                    "names. Spec lines: source|Name in the library.pdf (# "
+                                    "lines are comments; a relative source is relative to the "
+                                    "spec's folder). Each file is copied under a temporary "
+                                    "name and gets its name only when its SHA-256 equals the "
+                                    "source's. A file already there with the same bytes is "
+                                    "left; one with other bytes is not replaced without "
+                                    "--replace (exit code 2). Nothing is deleted.")
+    lc.add_argument("spec", metavar="SPEC", type=Path, help="the list of files (UTF-8 text)")
+    lc.add_argument("--to", dest="dest", metavar="DIR", type=Path, required=True,
+                    help="the library folder (made if missing)")
+    lc.add_argument("--replace", action="store_true",
+                    help="replace a file in DIR that has the name but other bytes")
+    lc.add_argument("--record", type=Path, metavar="FILE",
+                    help="write every file's source, target, size, SHA-256 and status to "
+                         "this JSON file")
+    lc.add_argument("--dry-run", action="store_true", help="say what would happen; copy nothing")
     return p
+
+
+def _md_index_main(args) -> int:
+    from gpdf.pipeline.mdbook import index
+
+    try:
+        if args.check:
+            r = index.check_index(args.md_dir)
+            print(f"checked {args.md_dir}: {r['index_links']} links in index.md, "
+                  f"{r['manifest_paths']} paths in manifest.json")
+        else:
+            intro = args.intro.read_text(encoding="utf-8") if args.intro else None
+            r = index.write_index(args.md_dir, args.books, args.extra, intro, args.title,
+                                  force=args.force)
+            print(f"wrote {r['written'][0]} and {r['written'][1]}: {r['books']} books, "
+                  f"{r['chapters']} chapter files, {r['index_links']} links")
+    except (index.MdIndexError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    missing = sorted(set(r["index_missing"]) | set(r["manifest_missing"]))
+    for target in missing:
+        print(f"  leads nowhere: {target}")
+    if missing:
+        print(f"{len(missing)} links lead nowhere")
+        return EXIT_UNREVIEWED
+    print("every link leads to a file")
+    return EXIT_OK
+
+
+def _library_copy_main(args) -> int:
+    from gpdf.pipeline import filing
+
+    try:
+        r = filing.file_copies(args.spec, args.dest, args.replace, args.record, args.dry_run)
+    except (filing.FilingError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    would = "would " if args.dry_run else ""
+    label = {filing.COPIED: f"{would}copy", filing.SAME: "already there",
+             filing.REPLACED: f"{would}replace", filing.MISSING: "source not found",
+             filing.REFUSED: "NOT replaced: a different file has this name (--replace)"}
+    for row in r["files"]:
+        print(f"  {label[row['status']]}: {Path(row['target']).name}"
+              + (f"  ({row['bytes']:,} bytes)" if "bytes" in row else f"  <- {row['source']}"))
+    c = r["counts"]
+    done = "would be copied" if args.dry_run else "copied"
+    print(f"{r['folder']}: {c[filing.COPIED]} {done}, {c[filing.SAME]} already there, "
+          f"{c[filing.REPLACED]} replaced, {c[filing.REFUSED]} not replaced, "
+          f"{c[filing.MISSING]} not found"
+          + ("" if args.dry_run else "; every copy matches its source"))
+    return filing.exit_code(r)
 
 
 def _math_crosscheck_main(args) -> int:
@@ -1078,6 +1181,10 @@ def main(argv: list[str] | None = None) -> int:
         return _md_assemble_main(args)
     if args.command == "md-check-formulas":
         return _md_check_formulas_main(args)
+    if args.command == "md-index":
+        return _md_index_main(args)
+    if args.command == "library-copy":
+        return _library_copy_main(args)
     if args.sheet_only:
         for flag, on in (("--dry-run", args.dry_run), ("--no-sheet", args.no_sheet),
                          ("--report", args.report), ("--accept-flagged", args.accept_flagged)):
