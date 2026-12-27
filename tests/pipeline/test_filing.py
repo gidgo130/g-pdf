@@ -147,3 +147,16 @@ def test_replace_file_refusals_and_dry_run(placed, capsys):
     assert cli.main(["replace-file", str(new), str(a), "--keep", str(a.parent)]) == 1
     assert "folder of" in capsys.readouterr().err
     assert a.read_bytes() == b.read_bytes() == old and not keep.exists()
+
+
+def test_replace_file_two_old_files_of_one_name(placed, capsys):
+    """Two targets with the same name and different bytes cannot both be kept under it: the
+    second is left, and a dry run says so too."""
+    new, a, b, keep = placed
+    twin = b.parent / a.name
+    twin.write_bytes(b"another old version")
+    for extra, code in ((["--dry-run"], 2), ([], 2)):
+        assert cli.main(["replace-file", str(new), str(a), str(twin), "--keep", str(keep), *extra]) == code
+        out = capsys.readouterr().out
+        assert "NOT replaced" in out and ("1 would be replaced" if extra else "1 replaced") in out
+    assert a.read_bytes() == new.read_bytes() and twin.read_bytes() == b"another old version"

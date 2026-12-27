@@ -142,7 +142,7 @@ def replace_files(new, targets, keep, sha=None, record=None, dry_run=False) -> d
             raise FilingError(f"{target} is the new file itself")
         if keep.exists() and target.parent.exists() and os.path.samefile(keep, target.parent):
             raise FilingError(f"the folder for the replaced files is the folder of {target}")
-    out = []
+    out, kept_as = [], {}                   # name in the keep folder -> SHA-256 held under it
     for target in targets:
         row = {"target": str(target), "status": MISSING}
         out.append(row)
@@ -154,7 +154,10 @@ def replace_files(new, targets, keep, sha=None, record=None, dry_run=False) -> d
             continue
         kept = keep / target.name
         row.update(old_bytes=target.stat().st_size, old_sha256=old, kept=str(kept))
-        if kept.exists() and sha256(kept) != old:
+        key = target.name.lower()
+        if key not in kept_as and kept.exists():
+            kept_as[key] = sha256(kept)
+        if kept_as.setdefault(key, old) != old:
             row["status"] = REFUSED
             continue
         row["status"] = REPLACED
