@@ -6,7 +6,9 @@ The spec is a text file, one `source|Name in the library.pdf` line per file (# l
 comments; a relative source is relative to the spec's folder). A file is copied under a
 temporary name, its SHA-256 compared with the source's, and only then given its name.
 A file already there with the same bytes is left; one with other bytes is never replaced
-unless asked to. Nothing is ever deleted. The record lists every file with its size and
+unless asked to, and then it is first copied into a folder for replaced files and
+compared (a file already kept there under the name with other bytes stops the
+replacement). Nothing is ever deleted. The record lists every file with its size and
 SHA-256.
 
 gpdf-cli replace-file puts one checked file in place of files that exist (a cleaned scan
@@ -83,9 +85,13 @@ def _copy_checked(source, target, digest) -> None:
             os.remove(tmp)
 
 
-def file_copies(spec, dest, replace=False, record=None, dry_run=False) -> dict:
-    """Copy the files of the spec file ``spec`` into ``dest``; return the report."""
+def file_copies(spec, dest, replace=False, record=None, dry_run=False, keep=None) -> dict:
+    """Copy the files of the spec file ``spec`` into ``dest``; return the report. With
+    ``replace``, a file in ``dest`` that has the name and other bytes is replaced, after it
+    was copied into the folder ``keep``."""
     spec = Path(spec)
+    if replace and keep is None:
+        raise FilingError("--replace needs --keep DIR, a folder for the files it replaces")
     try:
         rows = parse_spec(spec.read_text(encoding="utf-8"), spec.parent)
     except OSError as e:
@@ -93,6 +99,12 @@ def file_copies(spec, dest, replace=False, record=None, dry_run=False) -> dict:
     dest = Path(dest)
     if dest.exists() and not dest.is_dir():
         raise FilingError(f"{dest} is not a folder")
+    if replace:
+        keep = Path(keep)
+        if keep.exists() and not keep.is_dir():
+            raise FilingError(f"{keep} is not a folder")
+        if keep.exists() and dest.exists() and os.path.samefile(keep, dest):
+            raise FilingError("the folder for the replaced files is the library folder itself")
     out = []
     for source, name in rows:
         target = dest / name
@@ -109,7 +121,14 @@ def file_copies(spec, dest, replace=False, record=None, dry_run=False) -> dict:
             if not replace:
                 row["status"] = REFUSED
                 continue
+            old, kept = sha256(target), keep / name
+            row.update(old_bytes=target.stat().st_size, old_sha256=old, kept=str(kept))
+            if kept.exists() and sha256(kept) != old:
+                row["status"] = REFUSED
+                continue
             row["status"] = REPLACED
+            if not dry_run and not kept.exists():
+                _copy_checked(target, kept, old)
         else:
             row["status"] = COPIED
         if dry_run:

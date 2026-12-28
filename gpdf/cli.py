@@ -93,7 +93,7 @@
     gpdf-cli md-index MD_DIR [--books DIR] [--extra FILE] [--intro FILE] [--title T] [--check]
                                                     # index.md + manifest.json of the books
                                                     # md-assemble wrote; every link checked
-    gpdf-cli library-copy SPEC --to DIR [--replace] [--record FILE] [--dry-run]
+    gpdf-cli library-copy SPEC --to DIR [--replace --keep DIR] [--record FILE] [--dry-run]
     gpdf-cli replace-file NEW TARGET... --keep DIR [--sha256 HEX] [--record FILE] [--dry-run]
                                                     # file PDFs under their library names
                                                     # (source|name lines), each copy checked
@@ -1008,12 +1008,18 @@ def build_parser() -> argparse.ArgumentParser:
                                     "name and gets its name only when its SHA-256 equals the "
                                     "source's. A file already there with the same bytes is "
                                     "left; one with other bytes is not replaced without "
-                                    "--replace (exit code 2). Nothing is deleted.")
+                                    "--replace (exit code 2). --replace needs --keep DIR: the "
+                                    "replaced file is first copied there under its name and "
+                                    "compared, and a file already kept there under that name "
+                                    "with other bytes stops the replacement (exit code 2). "
+                                    "Nothing is deleted.")
     lc.add_argument("spec", metavar="SPEC", type=Path, help="the list of files (UTF-8 text)")
     lc.add_argument("--to", dest="dest", metavar="DIR", type=Path, required=True,
                     help="the library folder (made if missing)")
     lc.add_argument("--replace", action="store_true",
-                    help="replace a file in DIR that has the name but other bytes")
+                    help="replace a file in DIR that has the name but other bytes (needs --keep)")
+    lc.add_argument("--keep", metavar="DIR", type=Path,
+                    help="with --replace: folder for the replaced files (made if missing)")
     lc.add_argument("--record", type=Path, metavar="FILE",
                     help="write every file's source, target, size, SHA-256 and status to "
                          "this JSON file")
@@ -1075,7 +1081,8 @@ def _library_copy_main(args) -> int:
     from gpdf.pipeline import filing
 
     try:
-        r = filing.file_copies(args.spec, args.dest, args.replace, args.record, args.dry_run)
+        r = filing.file_copies(args.spec, args.dest, args.replace, args.record, args.dry_run,
+                               keep=args.keep)
     except (filing.FilingError, OSError) as e:
         print(f"gpdf-cli: error: {e}", file=sys.stderr)
         return EXIT_ERROR
@@ -1084,8 +1091,13 @@ def _library_copy_main(args) -> int:
              filing.REPLACED: f"{would}replace", filing.MISSING: "source not found",
              filing.REFUSED: "NOT replaced: a different file has this name (--replace)"}
     for row in r["files"]:
-        print(f"  {label[row['status']]}: {Path(row['target']).name}"
-              + (f"  ({row['bytes']:,} bytes)" if "bytes" in row else f"  <- {row['source']}"))
+        what = label[row["status"]]
+        if row["status"] == filing.REFUSED and "kept" in row:
+            what = f"NOT replaced: {args.keep} already keeps a different file under this name"
+        print(f"  {what}: {Path(row['target']).name}"
+              + (f"  ({row['bytes']:,} bytes)" if "bytes" in row else f"  <- {row['source']}")
+              + (f"; the old file ({row['old_bytes']:,} bytes) {would}kept as {row['kept']}"
+                 if row["status"] == filing.REPLACED else ""))
     c = r["counts"]
     done = "would be copied" if args.dry_run else "copied"
     print(f"{r['folder']}: {c[filing.COPIED]} {done}, {c[filing.SAME]} already there, "

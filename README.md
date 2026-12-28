@@ -737,6 +737,7 @@ some numbers were not found on their page.
 gpdf-cli md-index md --books books [--extra other.json] [--intro intro.md] [--title "My books"]
 gpdf-cli md-index md --check
 gpdf-cli library-copy library.txt --to "D:\Library\Quality" [--record record.json] [--dry-run]
+gpdf-cli library-copy library.txt --to "D:\Library\Quality" --replace --keep replaced
 gpdf-cli replace-file clean.pdf ocr\book.pdf "D:\Library\Quality\Author - Book.pdf" --keep replaced
 ```
 
@@ -752,7 +753,9 @@ files are replaced only with `--force`.
 has one `source|Name in the library.pdf` line per file. Each copy gets its name
 only when its SHA-256 equals the source's. A file already there with the same
 bytes is left, and one with other bytes is not replaced without `--replace`.
-Nothing is deleted.
+`--replace` needs `--keep DIR`: the file it replaces is first copied into that
+folder under its name and compared, and a file already kept there under the
+name with other bytes stops the replacement (exit code 2). Nothing is deleted.
 
 `replace-file` puts a new version of a file in every place the old one lies,
 and keeps the old one. Each replaced file is first copied into the `--keep`
@@ -761,8 +764,7 @@ compared. `--sha256` refuses a new file that is not the one you checked, and
 `--record` writes sizes and SHA-256 values to a JSON file. A target that already
 is the new file is left, so a second run changes nothing. A target that is not
 found, or whose name the `--keep` folder already holds with other bytes, is
-left as it is (exit code 2). Unlike `library-copy --replace`, which overwrites,
-nothing is lost.
+left as it is (exit code 2).
 
 ## Keyboard shortcuts
 
