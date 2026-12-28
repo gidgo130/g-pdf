@@ -46,10 +46,41 @@ def test_other_bytes_are_never_replaced_unless_asked(files, capsys):
     assert (lib / "Baker - Bread 2e.pdf").read_bytes() == b"an older file"
     assert "--replace" in capsys.readouterr().out
     assert (lib / "Miller 2001 - Ovens a survey.pdf").exists()              # the other one went in
-    assert cli.main(["library-copy", str(spec), "--to", str(lib), "--replace"]) == 0
+    assert cli.main(["library-copy", str(spec), "--to", str(lib), "--replace"]) == 1
+    assert "--keep" in capsys.readouterr().err                              # nowhere to keep it
+    assert (lib / "Baker - Bread 2e.pdf").read_bytes() == b"an older file"
+    keep, record = src / "replaced", src / "record.json"
+    args = ["library-copy", str(spec), "--to", str(lib), "--replace", "--keep", str(keep)]
+    assert cli.main([*args, "--dry-run"]) == 0
+    assert not keep.exists() and (lib / "Baker - Bread 2e.pdf").read_bytes() == b"an older file"
+    assert cli.main([*args, "--record", str(record)]) == 0
     assert (lib / "Baker - Bread 2e.pdf").read_bytes() == (src / "a.pdf").read_bytes()
+    assert [p.name for p in keep.iterdir()] == ["Baker - Bread 2e.pdf"]     # the old file is kept
+    assert (keep / "Baker - Bread 2e.pdf").read_bytes() == b"an older file"
+    row = json.loads(record.read_text("utf-8"))["files"][0]
+    assert row["status"] == "replaced" and row["kept"] == str(keep / "Baker - Bread 2e.pdf")
+    assert row["old_bytes"] == 13 and row["old_sha256"] == filing.sha256(keep / "Baker - Bread 2e.pdf")
     assert sorted(p.name for p in lib.iterdir()) == ["Baker - Bread 2e.pdf",
                                                      "Miller 2001 - Ovens a survey.pdf"]
+
+
+def test_replace_never_overwrites_a_kept_file(files, capsys):
+    src, spec, lib = files
+    lib.mkdir(parents=True)
+    keep = src / "replaced"
+    keep.mkdir()
+    (lib / "Baker - Bread 2e.pdf").write_bytes(b"an older file")
+    (keep / "Baker - Bread 2e.pdf").write_bytes(b"a still older file, kept before")
+    args = ["library-copy", str(spec), "--to", str(lib), "--replace", "--keep", str(keep)]
+    assert cli.main(args) == 2
+    assert "already keeps a different file" in capsys.readouterr().out
+    assert (lib / "Baker - Bread 2e.pdf").read_bytes() == b"an older file"
+    assert (keep / "Baker - Bread 2e.pdf").read_bytes() == b"a still older file, kept before"
+    (keep / "Baker - Bread 2e.pdf").write_bytes(b"an older file")           # the same old file: fine
+    assert cli.main(args) == 0
+    assert (lib / "Baker - Bread 2e.pdf").read_bytes() == (src / "a.pdf").read_bytes()
+    assert cli.main(["library-copy", str(spec), "--to", str(lib), "--replace", "--keep", str(lib)]) == 1
+    assert "library folder itself" in capsys.readouterr().err
 
 
 def test_dry_run_and_missing_source(files, capsys):
