@@ -2,6 +2,7 @@
 """page-numbers: missing and repeated printed page numbers of a scanned book."""
 import json
 import random
+import sys
 
 import pymupdf
 import pytest
@@ -180,6 +181,15 @@ def test_command(tmp_path, capsys):
     assert cli.main(["page-numbers", str(bad), "--out", str(bad)]) == 1
     assert cli.main(["page-numbers", str(tmp_path / "no.pdf")]) == 1
     assert cli.main(["page-numbers", str(out)]) == 1
+
+
+def test_without_the_prep_extra_it_says_what_to_install(tmp_path, capsys, monkeypatch):
+    for name in [m for m in sys.modules if m.startswith("gpdf.pipeline.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.delattr("gpdf.pipeline.pagenumbers")
+    monkeypatch.setitem(sys.modules, "numpy", None)
+    assert cli.main(["page-numbers", str(tmp_path / "b.pdf")]) == 1
+    assert "g-pdf[prep]" in capsys.readouterr().err
 
 
 def test_no_text_layer_and_no_numbers_say_so(tmp_path, capsys):

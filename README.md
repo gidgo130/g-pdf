@@ -263,7 +263,9 @@ What is cleaned depends on how a page is stored:
   divided out instead of wiped, so the line ends stay. Neither suits a picture
   that reaches into the gutter; leave such pages out with `--pages`. In a book
   split into single pages the bound side changes from page to page, so clean
-  the left-hand and right-hand pages in two runs. Punch holes go only with
+  the left-hand and right-hand pages in two runs, the second on the output of
+  the first; in PowerShell, `--pages ((1..392 | ? { $_ % 2 }) -join ',')` gives
+  the odd pages of 392 (`-not ($_ % 2)` the even ones). Punch holes go only with
   `--holes 3ring` or their places along the edge. A changed JPEG is stored again
   with its own tables, at about the same size; `--jpeg lossless` keeps untouched
   pixels exactly and is several times larger. Grey paper is not whitened on
@@ -308,7 +310,8 @@ pages, numbers that are missing, numbers that go back, and pages that are in the
 file twice, found by their text. It exits with code 2 when something is missing
 or repeated. A missing number can be a blank page that was left out of the scan.
 Pages without a readable number are only listed: chapter openers and plates
-often carry none. Roman numerals are not read, and a repeated page without text
+often carry none. The same goes for pages before the first number and after the
+last. Roman numerals are not read, and a repeated page without text
 is not found. `--out FILE` also writes the findings as JSON. The PDF is never
 changed.
 

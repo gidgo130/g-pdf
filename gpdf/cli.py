@@ -2141,7 +2141,13 @@ def _math_invention_check_main(args) -> int:
 def _page_numbers_main(args) -> int:
     import json
 
-    from gpdf.pipeline import pagenumbers
+    try:
+        from gpdf.pipeline import pagenumbers
+    except ModuleNotFoundError as e:
+        if e.name in ("numpy", "PIL"):
+            print(f"gpdf-cli: {PREP_HINT}", file=sys.stderr)
+            return EXIT_ERROR
+        raise
     try:
         if args.out and args.out.resolve() == args.pdf.resolve():
             raise pagenumbers.PageNumberError("--out is the PDF itself")
