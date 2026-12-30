@@ -130,12 +130,18 @@ class OcrReport:
 
 
 def parse_pages(spec, count) -> list[int]:
-    """0-based page numbers from a 1-based spec like "40-59", "1,3,7-", "-10"."""
+    """0-based page numbers from a 1-based spec like "40-59", "1,3,7-", "-10", "odd",
+    "even" or "1-155:odd" (odd and even pages of the file, not printed numbers)."""
     if not spec:
         return list(range(count))
     pages = set()
     for part in str(spec).split(","):
         part = part.strip()
+        span, _, side = part.lower().rpartition(":")
+        if side in ("odd", "even") and (span or ":" not in part):
+            part = span or "-"              # every page
+        else:
+            side = ""
         try:
             if "-" in part:
                 a, b = part.split("-", 1)
@@ -143,10 +149,13 @@ def parse_pages(spec, count) -> list[int]:
             else:
                 lo = hi = int(part)
         except ValueError:
-            raise OcrError(f"bad page range {spec!r} (use e.g. 40-59 or 1,3,7-)") from None
+            raise OcrError(f"bad page range {spec!r} (use e.g. 40-59, 1,3,7- or odd)") from None
         if not 1 <= lo <= hi <= count:
             raise OcrError(f"page range {part!r} is outside 1-{count}")
-        pages.update(range(lo - 1, hi))
+        some = [p for p in range(lo - 1, hi) if not side or (p % 2 == 0) == (side == "odd")]
+        if not some:
+            raise OcrError(f"there is no {side} page in {part!r}")
+        pages.update(some)
     return sorted(pages)
 
 

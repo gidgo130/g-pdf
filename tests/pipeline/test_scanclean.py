@@ -580,6 +580,28 @@ def test_keep_print_does_not_change_other_sides_or_coloured_marks(tmp_path):
     assert np.array_equal(new[905:955, 25:45], a[905:955, 25:45])
 
 
+def test_odd_and_even_pages_with_their_own_binding_side(tmp_path):
+    """A book split into single pages: the fold is at the left on odd pages and at the
+    right on even ones, so it takes two runs."""
+    doc, folds = pymupdf.open(), []
+    for side in ("left", "right", "left", "right"):
+        grey, flat = gutter_scan(side)
+        synth.put_image(doc.new_page(width=612, height=792), synth.grey8(doc, grey))
+        folds.append((np.s_[:, :105] if side == "left" else np.s_[:, -105:], flat))
+    src, half, out = tmp_path / "g.pdf", tmp_path / "half.pdf", tmp_path / "o.pdf"
+    doc.save(src)
+    for a, b, pages, side in ((src, half, "odd", "left"), (half, out, "even", "right")):
+        assert cli.main(["scan-clean", str(a), "-o", str(b), "--pages", pages, "--binding",
+                         side, "--keep-print", "--no-deskew"]) == 0
+    with pymupdf.open(src) as a, pymupdf.open(half) as b, pymupdf.open(out) as c:
+        first, mid, last = ([pix(d, p.get_images()[0][0])[..., 0] for p in d]
+                            for d in (a, b, c))
+    assert [np.array_equal(x, y) for x, y in zip(first, mid)] == [False, True, False, True]
+    for got, (fold, flat) in zip(last, folds):
+        assert (got[fold][flat[fold] < 100] < 130).mean() > .98
+        assert np.percentile(got[fold][flat[fold] == 255], 1) > 235
+
+
 def test_keep_print_needs_a_binding_side(tmp_path, capsys):
     src, _ = jpeg_book(tmp_path)
     assert cli.main(["scan-clean", str(src), "-o", str(tmp_path / "o.pdf"),

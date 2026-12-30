@@ -264,8 +264,8 @@ What is cleaned depends on how a page is stored:
   that reaches into the gutter; leave such pages out with `--pages`. In a book
   split into single pages the bound side changes from page to page, so clean
   the left-hand and right-hand pages in two runs, the second on the output of
-  the first; in PowerShell, `--pages ((1..392 | ? { $_ % 2 }) -join ',')` gives
-  the odd pages of 392 (`-not ($_ % 2)` the even ones). Punch holes go only with
+  the first: `--pages odd`, then `--pages even`, or `1-155:odd,188-392:odd` to
+  leave pages out (odd and even pages of the file). Punch holes go only with
   `--holes 3ring` or their places along the edge. A changed JPEG is stored again
   with its own tables, at about the same size; `--jpeg lossless` keeps untouched
   pixels exactly and is several times larger. Grey paper is not whitened on

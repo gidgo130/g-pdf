@@ -201,7 +201,8 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--jobs", metavar="N", type=int,
                    help="Tesseract processes in parallel (default: CPU count - 1)")
     o.add_argument("--pages", metavar="RANGE",
-                   help="only these pages (1-based), e.g. 40-59 or 1,3,7-")
+                   help="only these pages (1-based), e.g. 40-59 or 1,3,7-; odd, even or "
+                        "1-155:odd for every other page")
     o.add_argument("--replace-if-better", action="store_true",
                    help="also read the pages that have an OCR layer, and replace it where "
                         "the new text is better (needs --reference)")
@@ -913,8 +914,9 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("-o", "--out", metavar="OUT", type=Path,
                     help="the new PDF (never the source); without it, check only")
     cl.add_argument("--pages", metavar="RANGE",
-                    help="clean only these pages (1-based, e.g. 9,20-35); the others are "
-                         "copied as they are")
+                    help="clean only these pages (1-based, e.g. 9,20-35; odd, even or "
+                         "1-155:odd for every other page); the others are copied as they "
+                         "are")
     cl.add_argument("--edge-lines", action="store_true", default=None,
                     help="1-bit pages: run the edge rules a second time and remove what is "
                          "left of an edge line (narrow dashes in one line along a page side, "

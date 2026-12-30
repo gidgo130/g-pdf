@@ -259,3 +259,21 @@ def test_ocr_keeps_layer_states(tmp_path):
     report = ocr.ocr_document(src, tmp_path / "out.pdf", LANGS, jobs=1, tess=TESS)
     assert {p.status for p in report.pages} == {ocr.HAS_TEXT}
     assert_same_renders(src, tmp_path / "out.pdf")
+
+
+@pytest.mark.parametrize("spec, pages", [
+    ("odd", [1, 3, 5, 7, 9]), ("even", [2, 4, 6, 8, 10]), ("3-8:odd", [3, 5, 7]),
+    ("3-8:even", [4, 6, 8]), ("7-:odd", [7, 9]), ("-4:even", [2, 4]),
+    ("1-4:odd, 6, 8-10:EVEN", [1, 3, 6, 8, 10]), ("odd,even", list(range(1, 11))),
+    ("3-5,9", [3, 4, 5, 9])])
+def test_odd_and_even_pages(spec, pages):
+    assert [p + 1 for p in ocr.parse_pages(spec, 10)] == pages
+
+
+@pytest.mark.parametrize("spec, says", [
+    ("4:odd", "no odd page"), ("1:even", "no even page"), ("3-12:odd", "outside 1-10"),
+    ("3-5:third", "bad page range"), (":odd", "bad page range"), ("odd:odd", "bad page range"),
+    ("odds", "bad page range")])
+def test_bad_odd_and_even_pages(spec, says):
+    with pytest.raises(ocr.OcrError, match=says):
+        ocr.parse_pages(spec, 10)
