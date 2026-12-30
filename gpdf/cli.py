@@ -80,6 +80,9 @@
                                                     # dark edges, punch holes, grey paper and
                                                     # skew of a scan, nothing resampled; pages,
                                                     # bookmarks and text kept and checked
+    gpdf-cli djvu-import IN.djvu -o OUT.pdf [--no-text] [--ddjvu PATH] [--jobs N]
+                                                    # a DjVu as a PDF: its own pixels,
+                                                    # resolution and hidden text
     gpdf-cli jbig2 IN -o OUT [--jobs N]              # 1-bit scans as lossless JBIG2, every
                                                     # pixel and page compared
     gpdf-cli page-numbers FILE.pdf [--out FILE]     # printed page numbers missing or there
@@ -954,6 +957,25 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the report (JSON, a row per page; default: next to OUT, "
                          "<name>.scan-clean.json)")
     cl.add_argument("--force", action="store_true", help="replace an existing OUT")
+    dv = sub.add_parser("djvu-import", help="a DjVu scan as a PDF, with its pixels and text",
+                        description="Write OUT: the DjVu IN as a PDF at the scan's own "
+                                    "resolution. Black-and-white pages become 1-bit images, "
+                                    "every pixel compared; pages with a colour or picture "
+                                    "layer become JPEGs and are listed. The DjVu's hidden "
+                                    "text goes in as invisible text at the same places. "
+                                    "Bookmarks and links are not copied. Needs DjVuLibre "
+                                    "(ddjvu and djvused), an external program.")
+    dv.add_argument("input", metavar="IN.djvu", type=Path, help="the DjVu")
+    dv.add_argument("-o", "--out", metavar="OUT.pdf", type=Path, required=True,
+                    help="the new PDF")
+    dv.add_argument("--no-text", action="store_true",
+                    help="leave the DjVu's hidden text out (to OCR the pages anew)")
+    dv.add_argument("--ddjvu", metavar="PATH",
+                    help="DjVuLibre's ddjvu, or its folder (default: $GPDF_DDJVU, PATH, then "
+                         "the Windows install folder)")
+    dv.add_argument("--jobs", metavar="N", type=int,
+                    help="processes in parallel (default: CPU count - 1, at most 16)")
+    dv.add_argument("--force", action="store_true", help="replace an existing OUT")
     jb = sub.add_parser("jbig2", help="store 1-bit scans as lossless JBIG2 (smaller file)",
                         description="Write OUT: IN with its 1-bit scans stored as lossless "
                                     "JBIG2, about half the size of CCITT G4 on clean 600 dpi "
@@ -1310,6 +1332,8 @@ def main(argv: list[str] | None = None) -> int:
         return _finish_main(args)
     if args.command == "scan-clean":
         return _scan_clean_main(args)
+    if args.command == "djvu-import":
+        return _djvu_import_main(args)
     if args.command == "jbig2":
         return _jbig2_main(args)
     if args.command == "page-numbers":
@@ -2131,6 +2155,41 @@ def _page_numbers_main(args) -> int:
     if not res["with_text"]:
         return EXIT_ERROR
     return EXIT_UNREVIEWED if pagenumbers.problems(res) else EXIT_OK
+
+
+def _djvu_import_main(args) -> int:
+    try:
+        from gpdf.pipeline import djvuimport
+        from gpdf.pipeline.finish import page_ranges
+    except ModuleNotFoundError as e:
+        if e.name in ("numpy", "PIL"):
+            print(f"gpdf-cli: {PREP_HINT}", file=sys.stderr)
+            return EXIT_ERROR
+        raise
+    try:
+        res = djvuimport.import_djvu(args.input, args.out, text=not args.no_text,
+                                     ddjvu=args.ddjvu, jobs=args.jobs, force=args.force,
+                                     progress=_progress("djvu-import"))
+    except (djvuimport.ocr.OcrError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as e:  # noqa: BLE001 - one line for the user, not a traceback
+        print(f"gpdf-cli: unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(f"wrote {args.out}: {res['pages']} pages, {res['size_before']:,} -> "
+          f"{res['size_after']:,} bytes")
+    print("  resolution: " + ", ".join(f"{d} dpi on {n} page(s)"
+                                       for d, n in sorted(res["dpi"].items())))
+    print(f"  {res['pages'] - len(res['colour'])} page(s) as 1-bit images, every pixel as in "
+          "the DjVu")
+    if res["colour"]:
+        print(f"  with a colour or picture layer, stored as JPEG: p. {page_ranges(res['colour'])}")
+    if not args.no_text:
+        print(f"  {res['words']:,} words of text"
+              + (f"; none on p. {page_ranges(res['no_text'])}" if res["no_text"] else ""))
+    if res["bookmarks"]:
+        print(f"  not copied: the DjVu's {res['bookmarks']} bookmark(s)")
+    return EXIT_OK
 
 
 def _jbig2_main(args) -> int:

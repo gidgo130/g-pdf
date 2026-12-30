@@ -152,6 +152,24 @@ gpdf-cli split book.pdf -o out --sheet-only --decisions out\book_split.decisions
 The sheet then opens showing that saved review. Without `--decisions` it shows
 the detector's guesses.
 
+## Book prep: a DjVu as a PDF
+
+```powershell
+gpdf-cli djvu-import book.djvu -o book.pdf
+```
+
+`djvu-import` turns a DjVu scan into a PDF at the scan's own resolution.
+Black-and-white pages become 1-bit images with exactly the DjVu's pixels. Pages
+with a colour or picture layer are stored as JPEG at the same resolution, and
+listed. The DjVu's hidden text is kept as invisible text at the same places, in
+any script; `--no-text` leaves it out if you want to OCR the pages anew.
+Bookmarks and links are not copied. The PDF is larger than the DjVu (a 733-page
+book went from 27 to 74 MB); run `jbig2` on the finished file to make it smaller.
+
+It needs [DjVuLibre](https://djvu.sourceforge.net/), a separate free program (on
+Windows: `winget install DjVuLibre.DjView`). `--ddjvu PATH` or `$GPDF_DDJVU`
+names its folder if it is not found.
+
 ## Book prep: OCR
 
 `gpdf-cli ocr` adds an invisible, searchable text layer over each scanned page.
