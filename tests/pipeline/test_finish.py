@@ -482,6 +482,28 @@ def assert_same_renders(src, out, pages=None):
             assert pixels(o[k]) == pixels(s[k]), f"page {k + 1} renders differently"
 
 
+def test_written_files_use_object_streams(tmp_path):
+    """Small objects are packed together: one 1,056-page book went from 95.7 to 80.9 MB."""
+    doc = pymupdf.open()
+    for n in range(40):
+        page = doc.new_page()
+        page.insert_text((72, 72), f"Page {n + 1}")
+    for page in doc:
+        for k in range(5):
+            page.insert_link({"kind": pymupdf.LINK_GOTO, "page": k, "to": pymupdf.Point(0, 0),
+                              "from": pymupdf.Rect(72, 80 + 20 * k, 200, 95 + 20 * k)})
+    src, loose = tmp_path / "src.pdf", tmp_path / "loose.pdf"
+    doc.save(src)
+    doc.save(loose, garbage=4, deflate=True)
+    finish.set_metadata(src, tmp_path / "out.pdf", {"title": "Packed"})
+    data = (tmp_path / "out.pdf").read_bytes()
+    assert b"/ObjStm" in data and len(data) < .5 * loose.stat().st_size
+    with pymupdf.open(tmp_path / "out.pdf") as out:
+        assert not out.is_repaired and out.metadata["title"] == "Packed"
+        assert all(len(p.get_links()) == 5 for p in out)
+    assert_same_renders(src, tmp_path / "out.pdf")
+
+
 # A garbage=3+ save merges the fixture's two identical layer dicts, so the ON panel
 # vanishes from every page: each command that writes a file must keep them apart.
 
