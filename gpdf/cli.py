@@ -75,8 +75,8 @@
                                                     # turn sideways scans upright where
                                                     # Tesseract reads them better; new OCR
     gpdf-cli scan-clean IN [-o OUT] [--pages RANGE] [--edge-lines] [--no-deskew]
-                        [--binding SIDE] [--holes 3ring|F,F,F] [--profile FILE]
-                        [--samples DIR [--sample-pages RANGE]] [--report FILE]
+                        [--binding SIDE [--keep-print]] [--holes 3ring|F,F,F]
+                        [--profile FILE] [--samples DIR [--sample-pages RANGE]] [--report FILE]
                                                     # dark edges, punch holes, grey paper and
                                                     # skew of a scan, nothing resampled; pages,
                                                     # bookmarks and text kept and checked
@@ -926,6 +926,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="8-bit pages: the bound side as seen, where the gutter shadow is "
                          "removed (auto: left on upright pages, top on landscape ones); "
                          "default: no side, only the scan's own edge strip goes")
+    cl.add_argument("--keep-print", action="store_true", default=None,
+                    help="with --binding, for a book whose lines run into the gutter shadow: "
+                         "divide the shade out instead of wiping it, so the line ends stay "
+                         "(it bleaches a picture that reaches into the gutter; leave such "
+                         "pages out with --pages)")
     cl.add_argument("--holes", metavar="PLACES",
                     help="8-bit pages: remove punch holes at these places along the long "
                          "sides: 3ring (US letter), or fractions of the side's length such "
@@ -936,7 +941,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "or q<quality>, e.g. q90")
     cl.add_argument("--profile", type=Path, metavar="FILE",
                     help="a JSON file with any of these options (dpi, deskew, min_turn, "
-                         "edge_lines, binding, holes, jpeg) and top_marks: a copier's "
+                         "edge_lines, binding, keep_print, holes, jpeg) and top_marks: a copier's "
                          'arc-shaped mark near the top edge, {"odd": [from, to], "even": '
                          "[from, to]} in inches from the left edge, by odd and even page "
                          "of the file; options on the command line win")
@@ -2178,7 +2183,7 @@ def _scan_clean(args, clean) -> int:
     import json
 
     given = clean.load_profile(args.profile) if args.profile else {}
-    for name in ("edge_lines", "min_turn", "dpi", "binding", "holes", "jpeg"):
+    for name in ("edge_lines", "min_turn", "dpi", "binding", "keep_print", "holes", "jpeg"):
         if getattr(args, name) is not None:
             given[name] = getattr(args, name)
     if args.no_deskew:

@@ -88,6 +88,7 @@ class Options:
     #                                 resampled by the viewer, which softens it slightly)
     edge_lines: bool = False        # 1-bit pages: a second pass and the edge-line rule
     binding: str | None = None      # colour pages: the bound side, or "auto"
+    keep_print: bool = False        # colour pages: divide the gutter shadow out, don't wipe
     holes: tuple = ()               # colour pages: hole places along a long side (fractions)
     top_marks: dict = field(default_factory=dict)   # 1-bit pages: {"odd": [lo, hi],
     #                                 "even": [lo, hi]} inches from the left edge
@@ -100,6 +101,8 @@ class Options:
             raise ScanCleanError(f"--min-turn must be from 0 to under {MAX_TURN}")
         if self.binding not in (None, *BINDINGS):
             raise ScanCleanError(f"binding must be one of {', '.join(BINDINGS)}")
+        if self.keep_print and not self.binding:
+            raise ScanCleanError("--keep-print needs --binding: the side with the shadow")
         if isinstance(self.holes, str):
             self.holes = parse_holes(self.holes)
         self.holes = tuple(float(v) for v in self.holes)
@@ -439,7 +442,8 @@ def _clean_colour(doc, page, scan, dpi, opts, row):
     if binding == "auto":            # ring-bound sheets: left when upright, top when landscape
         h, w = upright(a, scan.turns).shape[:2]
         binding = "left" if h >= w else "top"
-    new, info = colour.clean_edges(a, scan.turns, dpi / 150, binding, opts.holes)
+    new, info = colour.clean_edges(a, scan.turns, dpi / 150, binding, opts.holes,
+                                   keep_print=opts.keep_print)
     row.update(info)
     if new is not None:
         h, w, n = a.shape

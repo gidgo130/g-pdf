@@ -241,10 +241,15 @@ What is cleaned depends on how a page is stored:
   runs the rules a second time and removes what is left of an edge line.
 - **One 8-bit image on white paper:** the scan's own dark edge strip. The
   gutter shadow goes only with `--binding left` (or `top`, `right`, `bottom`,
-  `auto`), punch holes only with `--holes 3ring` or their places along the
-  edge. A changed JPEG is stored again with its own tables, at about the same
-  size; `--jpeg lossless` keeps untouched pixels exactly and is several times
-  larger. Grey paper is not whitened on these pages.
+  `auto`). Where lines run into the shadow, add `--keep-print`: the shade is
+  divided out instead of wiped, so the line ends stay. Neither suits a picture
+  that reaches into the gutter; leave such pages out with `--pages`. In a book
+  split into single pages the bound side changes from page to page, so clean
+  the left-hand and right-hand pages in two runs. Punch holes go only with
+  `--holes 3ring` or their places along the edge. A changed JPEG is stored again
+  with its own tables, at about the same size; `--jpeg lossless` keeps untouched
+  pixels exactly and is several times larger. Grey paper is not whitened on
+  these pages.
 - **Background under a masked foreground** (Internet Archive scans): the paper
   goes white through one tone curve. Show-through fades to about half; it is
   not removed, because faint table rules are as light as show-through.

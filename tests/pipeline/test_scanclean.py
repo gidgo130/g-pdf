@@ -529,6 +529,64 @@ def test_gutter_shadow_goes_only_on_the_binding_side(tmp_path):
     assert a[strip].mean() < 235 and b[strip].mean() > 250
 
 
+def gutter_scan(side):
+    """(grey array, the same page without its shadow): lines that run to 0.2 in from the
+    fold at ``side``, into a shadow 0.7 in deep that starts as dark as mid grey."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    for k in range(48):
+        page.insert_text((14, 60 + 14 * k), "The quick brown fox jumps over the lazy dog, "
+                         "and the dog sleeps on", fontname="tiro", fontsize=11)
+    p = page.get_pixmap(dpi=150, colorspace=pymupdf.csGRAY)
+    flat = np.frombuffer(p.samples, np.uint8).reshape(p.height, p.stride)[:, :p.width]
+    shade = np.ones(p.width)
+    shade[:105] = .5 + .5 * np.arange(105) / 105
+    grey = (flat * shade).astype(np.uint8)
+    turned = {"left": 0, "right": 2}[side]              # half a turn puts the fold at the right
+    return np.rot90(grey, turned).copy(), np.rot90(flat, turned).copy()
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_keep_print_saves_the_line_ends_in_the_gutter_shadow(tmp_path, side):
+    grey, flat = gutter_scan(side)
+    doc = pymupdf.open()
+    synth.put_image(doc.new_page(width=612, height=792), synth.grey8(doc, grey))
+    src = tmp_path / "g.pdf"
+    doc.save(src)
+    fold = np.s_[:, :105] if side == "left" else np.s_[:, -105:]
+    beyond = np.s_[200:1500, 155:1100] if side == "left" else np.s_[200:1500, 175:-155]
+    print_ = flat[fold] < 100
+
+    def cleaned(*more):
+        out = tmp_path / "o.pdf"
+        assert cli.main(["scan-clean", str(src), "-o", str(out), "--binding", side,
+                         "--no-deskew", "--force", *more]) == 0
+        return stored(out)[0][..., 0]
+
+    wiped, kept = cleaned(), cleaned("--keep-print")
+    assert (wiped[fold][print_] < 130).mean() < .7      # what the option is for
+    assert (kept[fold][print_] < 130).mean() > .98
+    assert np.percentile(kept[fold][flat[fold] == 255], 1) > 235        # and the shade is gone
+    assert np.array_equal(kept[beyond], grey[beyond])
+
+
+def test_keep_print_does_not_change_other_sides_or_coloured_marks(tmp_path):
+    a, _ = letter_scan(shadow=True)
+    a[900:960, 20:50] = (200, 40, 40)
+    from gpdf.pipeline.scanclean import colour
+    old = colour.clean_edges(a, 0, 1.0, "left")[0]
+    new = colour.clean_edges(a, 0, 1.0, "left", keep_print=True)[0]
+    assert np.array_equal(old[:, 150:], new[:, 150:])
+    assert np.array_equal(new[905:955, 25:45], a[905:955, 25:45])
+
+
+def test_keep_print_needs_a_binding_side(tmp_path, capsys):
+    src, _ = jpeg_book(tmp_path)
+    assert cli.main(["scan-clean", str(src), "-o", str(tmp_path / "o.pdf"),
+                     "--keep-print"]) == 1
+    assert "--binding" in capsys.readouterr().err and not (tmp_path / "o.pdf").exists()
+
+
 def test_jpeg_lossless_keeps_untouched_pixels_exactly(tmp_path):
     src, _ = jpeg_book(tmp_path)
     out = tmp_path / "c.pdf"

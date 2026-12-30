@@ -22,13 +22,30 @@ from gpdf.pipeline.scanclean.pixels import Comps, chroma, lum, spread, upright
 
 SIDES = ("left", "top", "right", "bottom")       # side k of the upright page is at the
 #                                                  left of np.rot90(upright, k)
+DARKEST = 45                                     # paper darker than this is not lifted further
 HOLE_REACH = 45                                  # px at 150 dpi (0.3 in) either side of a hole's place
 
 
-def clean_edges(a, turns, scale=1.0, binding=None, holes=()):
+def paper_level(L, scale=1.0):
+    """The paper's brightness at every pixel of ``L`` (H x W): the 85th percentile of
+    each column over short stretches, its median over seven stretches (so a line of
+    bold print or a picture does not count as shade), and straight lines between."""
+    h, step = L.shape[0], max(1, int(32 * scale))
+    tops = range(0, max(1, h - step), step)
+    v = np.array([np.percentile(L[y:y + 2 * step], 85, axis=0) for y in tops])
+    v = np.median([v[np.clip(np.arange(len(v)) + k, 0, len(v) - 1)] for k in range(-3, 4)],
+                  axis=0)
+    at = np.clip((np.arange(h) - step) / step, 0, len(v) - 1)
+    i = np.minimum(at.astype(int), max(0, len(v) - 2))
+    t = (at - i)[:, None]
+    return v[i] * (1 - t) + v[np.minimum(i + 1, len(v) - 1)] * t
+
+
+def clean_edges(a, turns, scale=1.0, binding=None, holes=(), keep_print=False):
     """(new array or None when untouched, info) of the stored H x W x n image ``a`` shown
     turned ``turns`` quarter turns clockwise. ``binding``: the bound side as seen (one of
-    SIDES), where the gutter shadow is removed; None for no such side. ``holes``: the
+    SIDES), where the gutter shadow is removed; None for no such side. ``keep_print``:
+    print runs into that shadow, so its shade is divided out instead of wiped. ``holes``: the
     places of punch holes along a long side, as fractions of its length from its top (or
     left) end; they are looked for on both long sides."""
     u = upright(a, turns).copy()
@@ -104,7 +121,22 @@ def clean_edges(a, turns, scale=1.0, binding=None, holes=()):
                 info.setdefault("tint_kept", []).append(name)
                 d = 0
             depth_s[sgi] = d + (8 if is_binding else 2) * scale if d else 0
-        if depth_s.any():
+        #    With keep_print the binding side is divided by the paper's brightness
+        #    instead: paper goes white and print keeps its contrast, however close to
+        #    the fold it stands.
+        divided = keep_print and is_binding
+        if divided and depth_s.any():
+            level = paper_level(L, scale)
+            x = np.arange(D)[None, :]
+            m = (x < depth_s.max() + 8 * scale) & grey
+            lift = 255 / (.95 * np.maximum(level, DARKEST))
+            # a shade that goes on past the band ends softly there, not in a step
+            lift = 1 + (lift - 1) * np.clip((D - x) / (30 * scale), 0, 1)
+            band[m] = np.clip(band * lift[..., None], 0, 255)[m].astype(band.dtype)
+            m &= lum(band) > 243
+            band[m] = 255
+            info["shadow"][name] = int(depth_s.max())
+        elif depth_s.any():
             dm = np.maximum.reduce([depth_s, np.r_[depth_s[1:], 0], np.r_[0, depth_s[:-1]]])
             depth_row = np.minimum(D, np.repeat(dm, seg)[:h] if nseg * seg >= h else
                                    np.r_[np.repeat(dm, seg), np.full(h - nseg * seg, dm[-1])]
@@ -135,7 +167,12 @@ def clean_edges(a, turns, scale=1.0, binding=None, holes=()):
         #    wholly within 0.4 in of it: nothing printed sits that close to the paper edge
         L = lum(band)
         cm = Comps((L < 205) & (chroma(band) < 40))
-        if is_binding:
+        if divided:                                       # only the line of the cut itself:
+            #                                               taller, or thinner, than a letter
+            touch = (cm.x1 <= 60 * scale) & (
+                (cm.h >= 40 * scale) & (cm.h >= 4 * cm.w)
+                | (cm.h >= 18 * scale) & (cm.w <= max(1, 1.5 * scale)))
+        elif is_binding:
             touch = ((cm.x0 <= 2) & (cm.x1 <= .5 * D)) | (cm.x1 <= 60 * scale)
         else:                                             # only the scan's own edge line
             touch = (cm.x0 <= 2) & (cm.x1 <= 30 * scale)
