@@ -944,6 +944,22 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the report (JSON, a row per page; default: next to OUT, "
                          "<name>.scan-clean.json)")
     cl.add_argument("--force", action="store_true", help="replace an existing OUT")
+    jb = sub.add_parser("jbig2", help="store 1-bit scans as lossless JBIG2 (smaller file)",
+                        description="Write OUT: IN with its 1-bit scans stored as lossless "
+                                    "JBIG2, about half the size of CCITT G4 on clean 600 dpi "
+                                    "print. An image is replaced only when it gets smaller; "
+                                    "masks and unusual images are left as they are and "
+                                    "listed. Every image, a rendering of every page, the "
+                                    "text, bookmarks, page labels, links and metadata are "
+                                    "compared with IN, and nothing is written if anything "
+                                    "differs. Exit code 2: no image got smaller, nothing "
+                                    "written.")
+    jb.add_argument("input", metavar="IN", type=Path, help="the scanned PDF")
+    jb.add_argument("-o", "--out", metavar="OUT", type=Path, required=True,
+                    help="the new PDF (never the source)")
+    jb.add_argument("--jobs", metavar="N", type=int,
+                    help="processes in parallel (default: CPU count - 1, at most 16)")
+    jb.add_argument("--force", action="store_true", help="replace an existing OUT")
     ma = sub.add_parser("md-assemble", help="a book as Markdown files from a math-export folder",
                         description="Turn a math-export folder into the book's Markdown: one "
                                     "file per chapter (from the PDF's bookmarks) plus the whole "
@@ -1273,6 +1289,8 @@ def main(argv: list[str] | None = None) -> int:
         return _finish_main(args)
     if args.command == "scan-clean":
         return _scan_clean_main(args)
+    if args.command == "jbig2":
+        return _jbig2_main(args)
     if args.command == "md-assemble":
         return _md_assemble_main(args)
     if args.command == "md-check-formulas":
@@ -2071,6 +2089,35 @@ def _math_invention_check_main(args) -> int:
     print(invention.report(res["summary"]))
     print(("dry run: no flags written; " if args.dry_run else "") + f"report in {res['report']}")
     return EXIT_OK
+
+
+def _jbig2_main(args) -> int:
+    try:
+        from gpdf.pipeline import jbig2
+    except ModuleNotFoundError as e:
+        if e.name in ("numpy", "PIL"):
+            print(f"gpdf-cli: {PREP_HINT}", file=sys.stderr)
+            return EXIT_ERROR
+        raise
+    try:
+        res = jbig2.store_as_jbig2(args.input, args.out, jobs=args.jobs, force=args.force,
+                                   progress=_progress("jbig2"))
+    except (jbig2.OcrError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as e:  # noqa: BLE001 - one line for the user, not a traceback
+        print(f"gpdf-cli: unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    if res["written"]:
+        print(f"wrote {args.out}: {res['size_before']:,} -> {res['size_after']:,} bytes")
+        print(f"  {res['images']} images now JBIG2 ({res['bytes_before']:,} -> "
+              f"{res['bytes_after']:,} bytes); every image and page as in the source")
+    else:
+        print("no 1-bit image got smaller; nothing written")
+    for why, pages in res["left"].items():
+        print(f"  left as they are ({why}): p. {_pages(pages[:20])}"
+              + (" ..." if len(pages) > 20 else ""))
+    return 0 if res["written"] else 2
 
 
 def _scan_clean_main(args) -> int:

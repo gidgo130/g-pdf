@@ -256,6 +256,23 @@ smallest skew that is straightened (default 0.25 degrees; about 0.4 suits
 `--profile FILE` reads the options from a JSON file, including `top_marks` for
 a copier's mark at a fixed place near the top edge.
 
+## Book prep: storing 1-bit scans smaller
+
+```powershell
+gpdf-cli jbig2 book.pdf -o small.pdf
+```
+
+`jbig2` stores black-and-white (1-bit) scans as lossless JBIG2 instead of CCITT
+G4 or Flate. Two books went from 74.5 to 38.9 MB and from 47.9 to 36.4 MB, in a
+few minutes each. Every pixel stays the same: letters are never swapped for
+look-alikes, as some JBIG2 programs do. An image is replaced only when it gets
+smaller; masks and unusual images are left as they are and listed. Before the
+new file is put in place, every image, a rendering of every page, the text,
+bookmarks, page labels, links and metadata are compared with the source. If no
+image gets smaller, nothing is written (exit code 2). The encoder is part of
+g-pdf and needs only the `prep` extra. Run it last: `scan-clean` stores the
+pages it changes as G4.
+
 ## Book prep: finishing a PDF
 
 Five commands finish a searchable PDF. Each writes new files and never changes
