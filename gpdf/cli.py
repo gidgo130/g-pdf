@@ -80,6 +80,10 @@
                                                     # dark edges, punch holes, grey paper and
                                                     # skew of a scan, nothing resampled; pages,
                                                     # bookmarks and text kept and checked
+    gpdf-cli jbig2 IN -o OUT [--jobs N]              # 1-bit scans as lossless JBIG2, every
+                                                    # pixel and page compared
+    gpdf-cli page-numbers FILE.pdf [--out FILE]     # printed page numbers missing or there
+                                                    # twice, pages in the file twice
     gpdf-cli math-watch --log FILE [--watch PATH ...] [--stall S] [--eta-log FILE --every S]
                         [--wait-engines MIN] -- CMD ...
                                                     # run a long step, stop it when its log
@@ -107,6 +111,7 @@ not read a working file (not found, or changed since the export), handoff skippe
 entry, toc-bookmarks placed an entry only weakly, fix-sideways found no page to turn,
 scan-clean removed something that may be print (words that lost ink, glyph-sized pieces)
 or left a page more crooked than it was or well over the smallest turn,
+jbig2 made no image smaller, page-numbers found something missing or repeated,
 md-assemble found pages the export lacks or other Markdown files in its folder,
 md-check-formulas found numbers not on their page, md-index found a link that leads
 nowhere, library-copy left a file out (its source is missing, or a different file has
@@ -960,6 +965,17 @@ def build_parser() -> argparse.ArgumentParser:
     jb.add_argument("--jobs", metavar="N", type=int,
                     help="processes in parallel (default: CPU count - 1, at most 16)")
     jb.add_argument("--force", action="store_true", help="replace an existing OUT")
+    pn = sub.add_parser("page-numbers", help="missing or repeated printed page numbers of a scan",
+                        description="Read the printed page numbers from the text layer (top "
+                                    "and bottom of each page) and report numbers that are "
+                                    "missing, numbers that go back, and pages that are in the "
+                                    "file twice, found by their text. Pages without a readable "
+                                    "number are only listed: chapter openers and plates often "
+                                    "carry none. Reads only. Exit code 2: something is missing "
+                                    "or repeated.")
+    pn.add_argument("pdf", metavar="FILE.pdf", type=Path, help="the PDF (needs a text layer)")
+    pn.add_argument("--out", metavar="FILE", type=Path,
+                    help="also write the findings to this JSON file")
     ma = sub.add_parser("md-assemble", help="a book as Markdown files from a math-export folder",
                         description="Turn a math-export folder into the book's Markdown: one "
                                     "file per chapter (from the PDF's bookmarks) plus the whole "
@@ -1291,6 +1307,8 @@ def main(argv: list[str] | None = None) -> int:
         return _scan_clean_main(args)
     if args.command == "jbig2":
         return _jbig2_main(args)
+    if args.command == "page-numbers":
+        return _page_numbers_main(args)
     if args.command == "md-assemble":
         return _md_assemble_main(args)
     if args.command == "md-check-formulas":
@@ -2089,6 +2107,25 @@ def _math_invention_check_main(args) -> int:
     print(invention.report(res["summary"]))
     print(("dry run: no flags written; " if args.dry_run else "") + f"report in {res['report']}")
     return EXIT_OK
+
+
+def _page_numbers_main(args) -> int:
+    import json
+
+    from gpdf.pipeline import pagenumbers
+    try:
+        if args.out and args.out.resolve() == args.pdf.resolve():
+            raise pagenumbers.PageNumberError("--out is the PDF itself")
+        res = pagenumbers.check(args.pdf)
+        if args.out:
+            args.out.write_text(json.dumps(res, indent=1) + "\n", encoding="utf-8")
+    except (pagenumbers.PageNumberError, OSError) as e:
+        print(f"gpdf-cli: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(pagenumbers.report(res))
+    if not res["with_text"]:
+        return EXIT_ERROR
+    return EXIT_UNREVIEWED if pagenumbers.problems(res) else EXIT_OK
 
 
 def _jbig2_main(args) -> int:

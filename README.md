@@ -273,6 +273,22 @@ image gets smaller, nothing is written (exit code 2). The encoder is part of
 g-pdf and needs only the `prep` extra. Run it last: `scan-clean` stores the
 pages it changes as G4.
 
+## Book prep: missing and repeated pages
+
+```powershell
+gpdf-cli page-numbers book.pdf
+```
+
+`page-numbers` reads the printed page numbers from the text layer (run `ocr`
+first on a scan without one) and lists which file pages carry which printed
+pages, numbers that are missing, numbers that go back, and pages that are in the
+file twice, found by their text. It exits with code 2 when something is missing
+or repeated. A missing number can be a blank page that was left out of the scan.
+Pages without a readable number are only listed: chapter openers and plates
+often carry none. Roman numerals are not read, and a repeated page without text
+is not found. `--out FILE` also writes the findings as JSON. The PDF is never
+changed.
+
 ## Book prep: finishing a PDF
 
 Five commands finish a searchable PDF. Each writes new files and never changes
