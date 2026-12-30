@@ -13,7 +13,10 @@ simpler one removed real print on a scan:
   a quarter of the page side;
 - the letters of a running head are short dashes in a row, so a dash of an edge line
   must be 3 to 1 along the side, and along the top and bottom a plain bar: letters that
-  touch (as in a caption) are crossed many times by a line along them.
+  touch (as in a caption) are crossed many times by a line along them;
+- the rule that closes a table at the foot of a page is a long thin line below the text:
+  a line across the page stays when it is clear of the page edge and starts and ends
+  inside the text's own width (``printed_rules``).
 """
 
 from __future__ import annotations
@@ -55,12 +58,35 @@ def border_runs(sel, band_frac=.14, half=20):
     return out
 
 
-def edge_clean(b, scale=1.0, top_mark=None):
+RULE_EDGE = .04             # a printed rule is at least this share of the short side from every edge
+
+
+def printed_rules(cm, box, scale=1.0, sideways=False):
+    """Which components (bool each) are printed rules: thin, straight lines that run the way
+    the lines of print do (down the stored image on a page stored ``sideways``), at least
+    ``RULE_EDGE`` from every page edge, with both ends inside the padded text box ``box``
+    and at least a quarter of its width. A scan's edge line hugs the edge, runs past the
+    text or runs down the page beside it."""
+    H, W = cm.shape
+    x0, y0, x1, y1 = box
+    if sideways:
+        a0, a1, length, across, lo, hi = cm.y0, cm.y1, cm.h, cm.w, y0, y1
+    else:
+        a0, a1, length, across, lo, hi = cm.x0, cm.x1, cm.w, cm.h, x0, x1
+    edge_d = np.minimum.reduce([cm.x0, cm.y0, W - cm.x1, H - cm.y1])
+    return ((edge_d >= RULE_EDGE * min(H, W)) & (a0 >= lo) & (a1 <= hi)
+            & (length >= .25 * (hi - lo)) & (length >= 20 * across)
+            & (cm.area <= 8 * scale * length))
+
+
+def edge_clean(b, scale=1.0, top_mark=None, sideways=False):
     """(cleaned, info) of the ink ``b`` (bool). Removes only: the thick dark masses and
     border-hugging runs of ink that touch the page border (not thin strokes that merely
     reach it), long streaks, tiny border junk and dust in the outer margin, and, with
     ``top_mark`` = (lo, hi) in pixels, a copier's arc-shaped mark whose left end lies in
-    that range near the top edge. A page more than half ink is left as it is."""
+    that range near the top edge. A printed rule outside the text box stays
+    (``printed_rules``; ``sideways``: the print runs down the stored image). A page more
+    than half ink is left as it is."""
     H, W = b.shape
     info = {}
     if b.mean() > .5:
@@ -118,6 +144,9 @@ def edge_clean(b, scale=1.0, top_mark=None):
     dust = (~touch & outside & (cm.area <= 12 * scale * scale)
             & (edge_d <= .025 * min(H, W)))
     frag &= off
+    rule = printed_rules(cm, cb, scale, sideways)
+    kept = rule & (streak | thin | frag)
+    streak, thin, frag = streak & ~rule, thin & ~rule, frag & ~rule
     whole = mark | tiny | thin | streak | dust | frag
     if blank:
         whole |= touch
@@ -149,26 +178,29 @@ def edge_clean(b, scale=1.0, top_mark=None):
     out = b & ~erase
     info.update(box=[int(v) for v in cb], touching=int(touch.sum()), top_marks=int(mark.sum()),
                 streaks=int((streak | thin).sum()), dust=int((dust | tiny).sum()),
-                fragments=int(frag.sum()), removed_px=int(b.sum() - out.sum()),
+                fragments=int(frag.sum()), rules_kept=int(kept.sum()),
+                removed_px=int(b.sum() - out.sum()),
                 removed_in_box=int((b & ~out)[y0:y1, x0:x1].sum()) if x1 > x0 else 0)
     return out, info
 
 
-def edge_lines(b, box, scale=1.0, bar_sides="TB"):
+def edge_lines(b, box, scale=1.0, sideways=False):
     """(mask, number of groups): what is left of a dark scan edge after ``edge_clean``,
     narrow pieces lying in one line along a page side. Each piece is clear of the padded
     text box ``box``, within 5 % of that side, at most 16 px across with a mean width of
     at most 10 px, and at least three times as long along the side as across. On the
-    sides in ``bar_sides`` (those that lines of print run along: top and bottom; all four
-    on a page stored sideways) it is also a plain bar: at least 60 % of its ink lies on
+    sides that lines of print run along (top and bottom; all four on a page stored
+    ``sideways``) it is also a plain bar: at least 60 % of its ink lies on
     lines along it that cross the ink once or twice. A group spans at most 24 px across
     and is at least 3 % of the side long in all."""
+    bar_sides = "LRTB" if sideways else "TB"
     H, W = b.shape
     x0, y0, x1, y1 = box
     cm = Comps(b)
     outside = (cm.x1 <= x0) | (cm.x0 >= x1) | (cm.y1 <= y0) | (cm.y0 >= y1)
     sel = np.zeros(cm.n, bool)
     groups = 0
+    rule = printed_rules(cm, box, scale, sideways)
     for side in "LRTB":
         if side in "LR":
             a0, a1, length, lim, full = cm.x0, cm.x1, cm.h, .05 * W, H
@@ -176,7 +208,7 @@ def edge_lines(b, box, scale=1.0, bar_sides="TB"):
         else:
             a0, a1, length, lim, full = cm.y0, cm.y1, cm.w, .05 * H, W
             d = cm.y0 if side == "T" else H - cm.y1
-        cand = (outside & (d <= lim) & ((a1 - a0) <= 16 * scale) & (cm.area >= 4)
+        cand = (outside & ~rule & (d <= lim) & ((a1 - a0) <= 16 * scale) & (cm.area >= 4)
                 & (cm.area <= 10 * scale * np.maximum(length, 1)) & (length >= 3 * (a1 - a0)))
         for i in (np.flatnonzero(cand) if side in bar_sides else ()):      # plain bars only
             k = np.flatnonzero(cm.lab == i)
@@ -208,32 +240,33 @@ def edge_clean_more(b, scale=1.0, top_mark=None, sideways=False):
     """``edge_clean``, then the same rules once more on its result (what a cut along the
     border left behind no longer touches the border, so it is judged as a piece of its
     own), then ``edge_lines``."""
-    out, info = edge_clean(b, scale, top_mark)
+    out, info = edge_clean(b, scale, top_mark, sideways)
     if info.get("skipped"):
         return out, info
-    out2, info2 = edge_clean(out, scale)
-    lines, groups = edge_lines(out2, info2["box"], scale, "LRTB" if sideways else "TB")
+    out2, info2 = edge_clean(out, scale, sideways=sideways)
+    lines, groups = edge_lines(out2, info2["box"], scale, sideways)
     out3 = out2 & ~lines
     info.update(second_pass_px=int(out.sum() - out2.sum()), edge_line_px=int(lines.sum()),
                 edge_line_groups=groups, removed_px=int(b.sum() - out3.sum()))
     return out3, info
 
 
-def edge_residue(b, scale=1.0) -> int:
+def edge_residue(b, scale=1.0, sideways=False) -> int:
     """Pixels of ink still lying along the page edges of the cleaned ink ``b``: pieces at
     least 2 % of the page side long, at least three times as long as wide, wholly in the
-    outer 6 % of the page and clear of the padded text box (any thickness). A count for
-    the report, not a rule."""
+    outer 6 % of the page and clear of the padded text box (any thickness), printed rules
+    aside. A count for the report, not a rule."""
     if b.mean() > .5:
         return 0
     H, W = b.shape
-    x0, y0, x1, y1 = edge_clean(b, scale)[1]["box"]
+    x0, y0, x1, y1 = box = edge_clean(b, scale, sideways=sideways)[1]["box"]
     cm = Comps(b)
     outside = (cm.x1 <= x0) | (cm.x0 >= x1) | (cm.y1 <= y0) | (cm.y0 >= y1)
     mx, my = .06 * W, .06 * H
     in_margin = (cm.x1 <= mx) | (cm.x0 >= W - mx) | (cm.y1 <= my) | (cm.y0 >= H - my)
     lo, sh = np.maximum(cm.w, cm.h), np.minimum(cm.w, cm.h)
     sel = outside & in_margin & (lo >= .02 * max(W, H)) & (lo >= 3 * sh)
+    sel &= ~printed_rules(cm, box, scale, sideways)
     return int(cm.area[sel].sum())
 
 

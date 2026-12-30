@@ -99,6 +99,58 @@ def test_underline_below_the_last_line_stays(page_ink):
     assert (out & line).sum() == line.sum()
 
 
+def full_page(ink):
+    """The print of ``ink`` twice, one below the other: a page filled to 200 px from its foot."""
+    rows = np.flatnonzero(ink.any(1))
+    out, part = ink.copy(), ink[rows[0]:rows[-1] + 1]
+    out[1900 - part.shape[0]:1900] = part
+    return out
+
+
+def table_foot(ink, *rules, inset=60):
+    """The page with thin lines across it below the last line of print, ``rules`` being the
+    distances in px below it, each ``inset`` px inside the text at both ends."""
+    box = content_box(ink, cell=24)
+    line = np.zeros_like(ink)
+    for gap in rules:
+        line[box[3] + gap:box[3] + gap + 5, box[0] + inset:box[2] - inset] = True
+    return line
+
+
+@pytest.mark.parametrize("rules", [(34,), (34, 46), (60, 72)])
+@pytest.mark.parametrize("sideways", [False, True])
+def test_table_rule_below_the_print_stays(page_ink, rules, sideways):
+    """Stone and Cook (2026-12-30): the rule that closes a table at the foot of a page, single
+    or double, went as a scan edge on 18 pages."""
+    short = full_page(page_ink)
+    line = table_foot(short, *rules)
+    H = line.shape[0]
+    assert H - np.flatnonzero(line.any(1)).max() > .04 * line.shape[1]
+    b, want = ragged_edge(short | line), line
+    if sideways:                                          # stored turned, as the viewer shows it upright
+        b, want = np.rot90(b), np.rot90(line)
+    for clean in (onebit.edge_clean, onebit.edge_clean_more):
+        out, info = clean(b, SCALE, sideways=sideways)
+        assert (out & want).sum() == want.sum()
+        assert info["rules_kept"] == len(rules)
+    assert onebit.removed_pieces(b, out, SCALE) == []
+    assert onebit.edge_residue(out, SCALE, sideways) == 0
+
+
+def test_edge_lines_that_look_like_a_rule_still_go(page_ink):
+    short = full_page(page_ink)
+    x0, _, x1, y1 = content_box(short, cell=24)
+    H, W = short.shape
+    past, close, down = (np.zeros_like(short) for _ in range(3))
+    past[y1 + 60:y1 + 65, 20:W - 200] = True              # runs past the text towards the corner
+    close[H - 40:H - 35, x0 + 60:x1 - 60] = True          # within 4 % of the page edge
+    down[300:1600, W - 75:W - 70] = True                  # runs down the page beside the text
+    for line in (past, close, down):
+        out, info = onebit.edge_clean(short | line, SCALE)
+        assert not (out & line).any() and info["rules_kept"] == 0
+        assert np.array_equal(out, short)
+
+
 def test_running_head_and_joined_caption_letters_stay(page_ink):
     head = lettering("CHAPTER SEVEN - Illustrations 142", 9)
     caption = lettering("xamm", 8, bold=True)             # the middle of a caption word whose

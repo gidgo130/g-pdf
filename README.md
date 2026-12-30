@@ -214,8 +214,9 @@ have been print:
 
 - words of the text layer that lost ink under them;
 - every removed piece that did not touch the page border: pieces the size of a
-  letter, and lines away from the page edge (a printed rule or an ornament in
-  the outer margin, clear of the text, looks like a scan edge);
+  letter, and lines away from the page edge (an ornament or a rule down the
+  outer margin, clear of the text, looks like a scan edge; a thin rule across the
+  page that starts and ends within the text's width, as under a table, stays);
 - ink still lying along an edge, per page.
 
 Any of the first two gives exit code 2. `--samples DIR` writes before and after

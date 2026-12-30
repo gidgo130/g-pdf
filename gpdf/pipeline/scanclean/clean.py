@@ -399,10 +399,9 @@ def _clean_1bit(doc, page, scan, dpi, opts, row):
     b = pix(doc, scan.xref)[..., 0] < 128
     mark = opts.top_marks.get("odd" if page.number % 2 == 0 else "even")
     mark = (round(mark[0] * dpi), round(mark[1] * dpi)) if mark else None
-    if opts.edge_lines:
-        out, info = onebit.edge_clean_more(b, scale, mark, scan.turns % 2 == 1)
-    else:
-        out, info = onebit.edge_clean(b, scale, mark)
+    sideways = scan.turns % 2 == 1
+    clean = onebit.edge_clean_more if opts.edge_lines else onebit.edge_clean
+    out, info = clean(b, scale, mark, sideways)
     row.update(info)
     if not np.array_equal(out, b):
         encoded = g4_bytes(~out)
@@ -414,7 +413,7 @@ def _clean_1bit(doc, page, scan, dpi, opts, row):
         else:
             _put_1bit(doc, scan.xref, out, encoded=encoded)
     if "skipped" not in info:
-        row["edge_residue_px"] = onebit.edge_residue(out, scale)
+        row["edge_residue_px"] = onebit.edge_residue(out, scale, sideways)
         row["removed_pieces"] = onebit.removed_pieces(b, out, scale)
     return b, out, out
 
@@ -474,7 +473,7 @@ def _clean_colour(doc, page, scan, dpi, opts, row):
 
 def _clean_layered(doc, page, scan, dpi, opts, row):
     alpha = pix(doc, scan.mask)[..., 0] > 127
-    out, info = onebit.edge_clean(alpha, dpi / 200)
+    out, info = onebit.edge_clean(alpha, dpi / 200, sideways=scan.turns % 2 == 1)
     row["mask"] = info
     bg = pix(doc, scan.background)
     if bg.shape[2] == 1:
