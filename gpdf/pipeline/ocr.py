@@ -35,6 +35,7 @@ import pymupdf
 from PIL import Image
 
 from gpdf.pipeline import tesseract
+from gpdf.pipeline.merge import merge_duplicates
 from gpdf.pipeline.split import same_file
 
 SCHEMA = 1
@@ -242,10 +243,11 @@ def _verify(path, pages):
 
 
 def ocr_document(src, out, langs, jobs=None, pages=None, force=False, tess=None,
-                 tesseract_path=None, progress=None) -> OcrReport:
+                 tesseract_path=None, progress=None, merge=None) -> OcrReport:
     """Write ``out``: ``src`` with an invisible text layer on the scanned pages that have
     none. ``pages`` is a 1-based range spec ("40-59"); ``tess`` a prepared Tesseract
-    (else found via ``tesseract_path``). ``progress(done, total)`` is optional."""
+    (else found via ``tesseract_path``). ``progress(done, total)`` is optional; ``merge``:
+    see ``save``."""
     t0 = time.perf_counter()
     src, out = Path(src), Path(out)
     if not src.is_file():
@@ -268,7 +270,7 @@ def ocr_document(src, out, langs, jobs=None, pages=None, force=False, tess=None,
         report = OcrReport(str(src), str(out), langs, tess.version, tess.tessdata, jobs,
                            len(doc))
         report.pages = ocr_pages(doc, selected, tess, langs, jobs, progress)
-        save(doc, out)
+        save(doc, out, merge=merge)
     finally:
         doc.close()
     report.size_ratio = round(os.path.getsize(out) / max(1, os.path.getsize(src)), 4)
@@ -371,21 +373,23 @@ def ocr_pages(doc, selected, tess, langs, jobs, progress=None, skip=has_text,
     return results
 
 
-def save(doc, out, garbage=None, check=None):
-    """Save ``doc`` to ``out`` via a temporary file in its folder: garbage-collected,
+def save(doc, out, merge=None, check=None):
+    """Save ``doc`` to ``out`` via a temporary file in its folder: unused objects dropped,
     deflated, its small objects packed into object streams, reopened and checked before it
     replaces ``out``. ``check(path)`` is a further check of the temporary file: if it
-    raises, ``out`` stays as it was. ``garbage`` 3 or more also merges identical objects:
-    it turns each page's copy of the OCR font into one, but it breaks a book whose
-    identical layer dicts differ in ON/OFF state (the merged layer takes one state); 2 only
-    drops unused ones. By default 2 for a file with layers (/OCProperties), else 4."""
-    if garbage is None:
-        layers = doc.xref_get_key(doc.pdf_catalog(), "OCProperties")[0] != "null"
-        garbage = 2 if layers else 4
+    raises, ``out`` stays as it was. ``merge``: keep one copy of identical fonts, images
+    and other page resources (each OCR'd page brings its own copy of the font); by default
+    in a file without layers. Merging is ``merge_duplicates``, not ``garbage=3`` or more:
+    that had not finished on a book of 100,000 objects after 55 s, and it merges layers that
+    look alike, whatever their ON/OFF state."""
+    if merge is None:
+        merge = doc.xref_get_key(doc.pdf_catalog(), "OCProperties")[0] == "null"
+    if merge:
+        merge_duplicates(doc)
     fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=".gpdf-", suffix=".tmp")
     os.close(fd)
     try:
-        doc.save(tmp, garbage=garbage, deflate=True, use_objstms=1)
+        doc.save(tmp, garbage=2, deflate=True, use_objstms=1)
         _verify(tmp, len(doc))
         if check:
             check(tmp)

@@ -112,9 +112,9 @@ def invisible_only(page) -> bool:
 
 
 def reocr_document(src, out, langs, reference, jobs=None, pages=None, force=False,
-                   tess=None, tesseract_path=None, progress=None) -> dict:
+                   tess=None, tesseract_path=None, progress=None, merge=None) -> dict:
     """Write ``out``: ``src`` with the OCR layer redone on the pages where the new text
-    is better (see the module text), and return the report."""
+    is better (see the module text), and return the report. ``merge``: see ``ocr.save``."""
     t0 = time.perf_counter()
     src, out = Path(src), Path(out)
     if not src.is_file():
@@ -170,7 +170,7 @@ def reocr_document(src, out, langs, reference, jobs=None, pages=None, force=Fals
             row["had_text"] = had_text
             rows.append(row)
         with pymupdf.open(src) as ref:
-            ocr.save(doc, out, check=lambda tmp: finish.check_same_images(ref, tmp))
+            ocr.save(doc, out, merge=merge, check=lambda tmp: finish.check_same_images(ref, tmp))
     finally:
         doc.close()
     counts = collections.Counter(r["status"] for r in rows)

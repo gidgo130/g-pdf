@@ -494,7 +494,7 @@ def test_written_files_use_object_streams(tmp_path):
                               "from": pymupdf.Rect(72, 80 + 20 * k, 200, 95 + 20 * k)})
     src, loose = tmp_path / "src.pdf", tmp_path / "loose.pdf"
     doc.save(src)
-    doc.save(loose, garbage=4, deflate=True)
+    doc.save(loose, garbage=2, deflate=True)
     finish.set_metadata(src, tmp_path / "out.pdf", {"title": "Packed"})
     data = (tmp_path / "out.pdf").read_bytes()
     assert b"/ObjStm" in data and len(data) < .5 * loose.stat().st_size

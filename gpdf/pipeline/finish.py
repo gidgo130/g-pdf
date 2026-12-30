@@ -564,7 +564,7 @@ def _write_part(doc, p, out) -> None:
     layers stay hidden); the structure tree is dropped (kept, a 33-page part of a tagged
     textbook was 110 MB), and so is the form definition. The source's document info and XMP
     describe the whole book, so a part gets none of them: its title is its first bookmark,
-    the rest is left empty. garbage=2: see ocr.save."""
+    the rest is left empty. Nothing is merged: see ocr.save."""
     a = p["from"] - 1
     labels = part_labels(doc._get_page_labels(), a, p["to"] - 1)
 
@@ -586,5 +586,5 @@ def _write_part(doc, p, out) -> None:
         if p["bookmarks"]:
             part.set_metadata({"title": p["bookmarks"][0][1]})
         part.del_xml_metadata()
-        save(part, out, garbage=2, check=check)
+        save(part, out, merge=False, check=check)
     p["output"], p["size"] = str(out), out.stat().st_size

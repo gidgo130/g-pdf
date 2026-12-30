@@ -178,6 +178,10 @@ the run to those pages, and `--jobs N` sets how many Tesseract processes run at
 once (the default is one fewer than the number of CPUs). If Tesseract fails on
 a page, that page is left without text and the command exits with code 2.
 
+The new file is packed: small objects are stored together, and identical fonts,
+images and other page resources are kept once. In a PDF with layers that second
+step is done only with `--merge-duplicates`; the layers are never merged.
+
 To redo a poor OCR layer without making any page worse, give an independent
 reading of the pages to judge by:
 

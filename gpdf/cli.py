@@ -201,6 +201,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="an independent reading of the pages to judge by: a math-export "
                         "folder (pages/pNNN.md) or a folder of pNNN.md / pNNN.txt files, "
                         "p001 = file page 1; a page without one keeps its text")
+    o.add_argument("--merge-duplicates", action="store_true",
+                   help="keep one copy of identical fonts, images and other page resources "
+                        "also in a file with layers (in a file without layers this is "
+                        "always done); the layers themselves are never merged")
     o.add_argument("--force", action="store_true", help="replace existing output files")
     o.add_argument("--report", metavar="FILE", type=Path,
                    help="where to write the JSON report (default: "
@@ -1491,7 +1495,8 @@ def _ocr(args, ocr, tesseract) -> int:
     if args.replace_if_better:
         return _reocr(args, src, out, report_path, tess)
     report = ocr.ocr_document(src, out, args.lang, jobs=args.jobs, pages=args.pages,
-                              force=args.force, tess=tess, progress=_progress("ocr"))
+                              force=args.force, tess=tess, progress=_progress("ocr"),
+                              merge=args.merge_duplicates or None)
     report.save(report_path)
     _print_ocr(report, ocr, out, report_path)
     return report.exit_code
@@ -1507,7 +1512,8 @@ def _reocr(args, src, out, report_path, tess) -> int:
         raise
     report = reocr.reocr_document(src, out, args.lang, args.reference, jobs=args.jobs,
                                   pages=args.pages, force=args.force, tess=tess,
-                                  progress=_progress("ocr"))
+                                  progress=_progress("ocr"),
+                                  merge=args.merge_duplicates or None)
     reocr.save_report(report, report_path)
     rows = report["pages"]
 
